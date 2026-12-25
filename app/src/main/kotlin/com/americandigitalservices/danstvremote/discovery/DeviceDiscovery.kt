@@ -1,0 +1,406 @@
+package com.americandigitalservices.danstvremote.discovery
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
+import com.americandigitalservices.danstvremote.model.TVPlatform
+import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvClient
+import com.americandigitalservices.danstvremote.protocol.common.OkHttpLanClient
+import com.americandigitalservices.danstvremote.protocol.firetv.FireTvClient
+import com.americandigitalservices.danstvremote.protocol.lg.LgTvClient
+import com.americandigitalservices.danstvremote.protocol.roku.RokuTvClient
+import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
+
+data class DiscoveredEndpoint(
+    val name: String,
+    val host: String,
+    val platform: TVPlatform,
+    val model: String,
+    val os: String,
+    val deviceId: String,
+    val companionPort: Int = 0,
+    val airplayPort: Int = 0,
+    val servicePort: Int = 0,
+    val macAddress: String? = null,
+    val adbAvailable: Boolean = false,
+)
+
+object DeviceDiscovery {
+    private val sweepPorts = listOf(8060, 8001, 3001, 3000, 8080, 8009, 6466, 5555)
+    private val extraExplicitPorts = listOf(60000, 55000, 8008)
+
+    fun localPrivateSubnetPrefixes(context: Context): Set<String> {
+        val prefixes = linkedSetOf<String>()
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val active = cm?.activeNetwork
+            val props = active?.let { cm.getLinkProperties(it) }
+            props?.linkAddresses?.forEach { linkAddr ->
+                val addr = linkAddr.address
+                if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    extractPrivatePrefix(addr.hostAddress)?.let { prefixes.add(it) }
+                }
+            }
+        }
+        if (prefixes.isEmpty()) {
+            runCatching {
+                NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                    .filter { it.isUp && !it.isLoopback }
+                    .forEach { iface ->
+                        iface.inetAddresses.toList().forEach { addr ->
+                            if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                                extractPrivatePrefix(addr.hostAddress)?.let { prefixes.add(it) }
+                            }
+                        }
+                    }
+            }
+        }
+        return prefixes
+    }
+
+    private fun extractPrivatePrefix(ip: String?): String? {
+        if (ip.isNullOrBlank()) return null
+        val parts = ip.split(".")
+        if (parts.size != 4) return null
+        val a = parts[0].toIntOrNull() ?: return null
+        val b = parts[1].toIntOrNull() ?: return null
+        val isPrivate = a == 10 || (a == 192 && b == 168) || (a == 172 && b in 16..31)
+        return if (isPrivate) "${parts[0]}.${parts[1]}.${parts[2]}" else null
+    }
+
+    suspend fun scan(
+        context: Context,
+        knownHosts: List<String>,
+        explicitHosts: List<String> = emptyList(),
+        timeoutMs: Long = 2_400,
+    ): List<DiscoveredEndpoint> = withContext(Dispatchers.IO) {
+        val isExplicit = explicitHosts.isNotEmpty()
+        val openPortsByHost = ConcurrentHashMap<String, MutableSet<Int>>()
+        val verifiedPortsByHost = ConcurrentHashMap<String, MutableSet<Int>>()
+        var ssdpLocations: Map<String, Set<String>> = emptyMap()
+        var ssdpMacs: Map<String, String> = emptyMap()
+
+        if (isExplicit) {
+            val ports = sweepPorts + extraExplicitPorts
+            val open = probeOpenPorts(explicitHosts.toSet(), ports, connectTimeoutMs = 700)
+            open.forEach { (h, ps) ->
+                openPortsByHost[h] = ps.toMutableSet()
+                verifiedPortsByHost[h] = ps.toMutableSet()
+            }
+            explicitHosts.forEach { h ->
+                openPortsByHost.putIfAbsent(h, ports.toMutableSet())
+            }
+        } else {
+            val subnets = localPrivateSubnetPrefixes(context)
+            val ssdpDeferred = async { browseSsdp(context, timeoutMs.coerceAtMost(2_000)) }
+            val sweepDeferred = async { sweepSubnets(subnets, sweepPorts, connectTimeoutMs = 280) }
+
+            val ssdp = ssdpDeferred.await()
+            val swept = sweepDeferred.await()
+            ssdpLocations = ssdp.locationsByHost
+            ssdpMacs = ssdp.macByHost
+
+            swept.forEach { (h, ps) ->
+                openPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
+                verifiedPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
+            }
+
+            val priorityHosts = (knownHosts + ssdp.hosts).toSet()
+            if (priorityHosts.isNotEmpty()) {
+                val extra = probeOpenPorts(priorityHosts, sweepPorts + extraExplicitPorts, connectTimeoutMs = 600)
+                extra.forEach { (h, ps) ->
+                    openPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
+                    verifiedPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
+                }
+            }
+            ssdp.locationsByHost.keys.forEach { h ->
+                openPortsByHost.putIfAbsent(h, mutableSetOf())
+            }
+        }
+
+        val seenIds = ConcurrentHashMap.newKeySet<String>()
+        val results = coroutineScope {
+            openPortsByHost.entries.map { (host, ports) ->
+                async {
+                    probeHost(
+                        host = host,
+                        openPorts = ports,
+                        verifiedPorts = verifiedPortsByHost[host] ?: emptySet(),
+                        ssdpLocations = ssdpLocations[host] ?: emptySet(),
+                        ssdpMac = ssdpMacs[host],
+                        explicit = isExplicit,
+                    )
+                }
+            }.awaitAll().flatten().filter { seenIds.add(it.deviceId) }
+        }
+        results.sortedBy { it.name.lowercase() }
+    }
+
+    private suspend fun probeHost(
+        host: String,
+        openPorts: Set<Int>,
+        verifiedPorts: Set<Int>,
+        ssdpLocations: Set<String>,
+        ssdpMac: String?,
+        explicit: Boolean,
+    ): List<DiscoveredEndpoint> = coroutineScope {
+        val timeout = if (explicit) 2_400L else 1_600L
+
+        val rokuJob = if (8060 in openPorts) async { probeRoku(host, timeout) } else null
+        val samsungJob = if (8001 in openPorts) async { probeSamsung(host, timeout) } else null
+        val lgJob = if (3001 in verifiedPorts || 3000 in verifiedPorts || ssdpLocations.isNotEmpty()) {
+            async { probeLg(host, verifiedPorts, ssdpLocations, timeout) }
+        } else null
+        val androidJob = if (6466 in openPorts) async { probeAndroidTv(host, timeout.toInt()) } else null
+
+        val found = mutableListOf<DiscoveredEndpoint>()
+        rokuJob?.await()?.let { found.add(it) }
+        samsungJob?.await()?.let { found.add(it) }
+        androidJob?.await()?.let { found.add(it) }
+        lgJob?.await()?.let { lg ->
+            if (!lg.deviceId.startsWith("lg-") || found.isEmpty()) {
+                found.add(lg)
+            }
+        }
+
+        val checkFire = found.isEmpty() && (
+            8080 in openPorts || 8009 in openPorts || 60000 in openPorts || 5555 in openPorts
+        )
+        if (checkFire) {
+            FireTvClient.probeDeviceInfo(host, ssdpLocations, timeout)?.let { info ->
+                found.add(
+                    DiscoveredEndpoint(
+                        name = info.name,
+                        host = host,
+                        platform = TVPlatform.FIRE_TV,
+                        model = info.model,
+                        os = info.os,
+                        deviceId = info.id,
+                        servicePort = info.nativePort,
+                        macAddress = ssdpMac ?: info.macAddress,
+                        adbAvailable = info.adbAvailable,
+                    )
+                )
+            }
+        }
+        found
+    }
+
+    private suspend fun probeRoku(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = RokuTvClient.probeDeviceInfo(host, 8060, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.ROKU,
+            model = info.modelName,
+            os = info.softwareVersion,
+            deviceId = info.id,
+            servicePort = 8060,
+        )
+    }
+
+    private suspend fun probeSamsung(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = SamsungTvClient.probeDeviceInfo(host, 8001, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.SAMSUNG,
+            model = info.modelName,
+            os = info.os,
+            deviceId = info.id,
+            servicePort = if (info.isLegacyEncrypted) 8000 else if (info.tokenAuthSupport) 8002 else 8001,
+            macAddress = info.wifiMac,
+        )
+    }
+
+    private suspend fun probeLg(
+        host: String,
+        verifiedPorts: Set<Int>,
+        ssdpLocations: Set<String>,
+        timeoutMs: Long,
+    ): DiscoveredEndpoint? {
+        val client = OkHttpLanClient.probeClient(timeoutMs)
+        for (loc in ssdpLocations) {
+            val xml = runCatching {
+                client.newCall(Request.Builder().url(loc).get().build()).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() else null
+                }
+            }.getOrNull() ?: continue
+            val info = LgTvClient.parseSsdpDescriptionXml(xml, host)
+            if (info != null && (3001 in verifiedPorts || 3000 in verifiedPorts || xml.contains("webOS", ignoreCase = true))) {
+                return DiscoveredEndpoint(
+                    name = info.name,
+                    host = host,
+                    platform = TVPlatform.LG,
+                    model = info.modelName,
+                    os = info.os,
+                    deviceId = info.id,
+                    servicePort = when {
+                        3001 in verifiedPorts -> 3001
+                        3000 in verifiedPorts -> 3000
+                        else -> info.port
+                    },
+                    macAddress = info.macAddress,
+                )
+            }
+        }
+        for (port in listOf(3001, 3000).filter { it in verifiedPorts }) {
+            if (LgTvClient.probeWebOSHandshake(host, port, timeoutMs.coerceAtMost(1_000))) {
+                return DiscoveredEndpoint(
+                    name = "LG TV ($host)",
+                    host = host,
+                    platform = TVPlatform.LG,
+                    model = "LG webOS TV",
+                    os = "webOS",
+                    deviceId = "lg-$host",
+                    servicePort = port,
+                )
+            }
+        }
+        return null
+    }
+
+    private suspend fun probeAndroidTv(host: String, timeoutMs: Int): DiscoveredEndpoint? {
+        val info = AndroidTvClient.probeDeviceInfo(host, timeoutMs.coerceAtMost(1_200)) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.ANDROID_TV,
+            model = info.model,
+            os = info.os,
+            deviceId = info.id,
+            servicePort = info.remotePort,
+            adbAvailable = info.adbAvailable,
+        )
+    }
+
+    private suspend fun sweepSubnets(
+        subnets: Set<String>,
+        ports: List<Int>,
+        connectTimeoutMs: Int,
+    ): Map<String, Set<Int>> {
+        if (subnets.isEmpty()) return emptyMap()
+        val hosts = buildSet {
+            for (prefix in subnets) {
+                for (i in 1..254) add("$prefix.$i")
+            }
+        }
+        return probeOpenPorts(hosts, ports, connectTimeoutMs)
+    }
+
+    private suspend fun probeOpenPorts(
+        hosts: Set<String>,
+        ports: List<Int>,
+        connectTimeoutMs: Int,
+    ): Map<String, Set<Int>> = coroutineScope {
+        val result = ConcurrentHashMap<String, MutableSet<Int>>()
+        val sem = Semaphore(64)
+        hosts.flatMap { host ->
+            ports.map { port ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        val open = runCatching {
+                            Socket().use { sock ->
+                                sock.connect(InetSocketAddress(host, port), connectTimeoutMs)
+                                true
+                            }
+                        }.getOrDefault(false)
+                        if (open) {
+                            result.computeIfAbsent(host) { ConcurrentHashMap.newKeySet() }.add(port)
+                        }
+                    }
+                }
+            }
+        }.awaitAll()
+        result
+    }
+
+    private data class SsdpScanResult(
+        val hosts: Set<String>,
+        val locationsByHost: Map<String, Set<String>>,
+        val macByHost: Map<String, String>,
+    )
+
+    private fun browseSsdp(context: Context, timeoutMs: Long): SsdpScanResult {
+        val wifiMgr = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val lock = wifiMgr?.createMulticastLock("danstvremote-ssdp")?.apply {
+            setReferenceCounted(true)
+            runCatching { acquire() }
+        }
+        val hosts = linkedSetOf<String>()
+        val locs = linkedMapOf<String, MutableSet<String>>()
+        val macs = linkedMapOf<String, String>()
+        try {
+            DatagramSocket().use { socket ->
+                socket.reuseAddress = true
+                socket.soTimeout = 250
+                val group = InetAddress.getByName("239.255.255.250")
+                val targets = listOf(
+                    "roku:ecp",
+                    "urn:samsung.com:device:RemoteControlReceiver:1",
+                    "urn:lge-com:service:webos-second-screen:1",
+                    "urn:dial-multiscreen-org:service:dial:1",
+                    "ssdp:all",
+                )
+                for (st in targets) {
+                    val req = "M-SEARCH * HTTP/1.1\r\n" +
+                        "HOST: 239.255.255.250:1900\r\n" +
+                        "MAN: \"ssdp:discover\"\r\n" +
+                        "MX: 2\r\n" +
+                        "ST: $st\r\n\r\n"
+                    val bytes = req.toByteArray(Charsets.UTF_8)
+                    runCatching { socket.send(DatagramPacket(bytes, bytes.size, group, 1900)) }
+                }
+
+                val buf = ByteArray(2048)
+                val deadline = System.currentTimeMillis() + timeoutMs
+                while (System.currentTimeMillis() < deadline) {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    try {
+                        socket.receive(pkt)
+                        val ip = pkt.address?.hostAddress ?: continue
+                        if (ip.startsWith("127.")) continue
+                        hosts.add(ip)
+                        val text = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+                        if (ip !in macs) {
+                            FireTvClient.parseSsdpWakeupMac(text)?.let { macs[ip] = it }
+                        }
+                        for (line in text.lineSequence()) {
+                            if (line.startsWith("location:", ignoreCase = true)) {
+                                val url = line.substringAfter(':').trim()
+                                val lower = url.lowercase()
+                                if (url.isNotEmpty() && !lower.contains("wps_device.xml") && !lower.contains("rootdesc.xml")) {
+                                    locs.getOrPut(ip) { linkedSetOf() }.add(url)
+                                }
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        // keep listening until deadline
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }
+        } finally {
+            if (lock?.isHeld == true) runCatching { lock.release() }
+        }
+        return SsdpScanResult(hosts, locs, macs)
+    }
+}

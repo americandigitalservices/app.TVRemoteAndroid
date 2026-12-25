@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +59,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import coil.compose.AsyncImage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -101,6 +103,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
     val haptics = LocalHapticFeedback.current
 
     var selectedTab by remember { mutableStateOf(MainTab.REMOTE) }
+    var showDevicePicker by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var activeSettingsTab by remember { mutableStateOf<SettingsTab?>(null) }
     var showKeyboardBar by remember { mutableStateOf(false) }
@@ -135,17 +138,21 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.08f))
-                    .clickable { activeSettingsTab = SettingsTab.SETTINGS }
+                    .clickable { showDevicePicker = true }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (state.connectedDevice != null) RemoteAccentGreen else Color(0xFFF59E0B)),
-                )
+                if (state.isConnecting || state.isScanning) {
+                    CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp)
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (state.connectedDevice != null) RemoteAccentGreen else Color(0xFFF59E0B)),
+                    )
+                }
                 Icon(
                     imageVector = Icons.Default.Tv,
                     contentDescription = null,
@@ -308,15 +315,59 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
             }
         }
 
-        // Status footer
-        state.statusMessage?.let { status ->
+        // Error / Status footer
+        val footerText = state.errorMessage ?: state.statusMessage
+        if (!footerText.isNullOrBlank()) {
             Text(
-                text = status,
+                text = footerText,
                 fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                color = if (state.errorMessage != null) Color(0xFFF87171) else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
+
+    if (showDevicePicker) {
+        ModalBottomSheet(
+            onDismissRequest = { showDevicePicker = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = RemoteBackground,
+        ) {
+            DevicePickerSheetContent(
+                state = state,
+                onScan = viewModel::scanDevices,
+                onConnect = viewModel::connect,
+                onPair = viewModel::startPairing,
+                onDisconnect = viewModel::disconnect,
+                onUnpair = viewModel::unpair,
+                onToggleAdb = viewModel::toggleFireTvAdbMode,
+                onRenameGroup = viewModel::renameDeviceGroup,
+                onRenameDevice = viewModel::renameDevice,
+                onHideDevice = viewModel::hideDevice,
+                onUnhideAll = viewModel::unhideAllDevices,
+                onConnectDemo = viewModel::connectDemoTV,
+                onDismiss = { showDevicePicker = false },
+            )
+        }
+    }
+
+    val pairingTarget = state.pairingTarget
+    val pairingDevice = state.pairingDevice
+    if (pairingTarget != null && pairingDevice != null) {
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.cancelPairing() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = RemoteBackground,
+        ) {
+            PairingSheetContent(
+                target = pairingTarget,
+                deviceName = pairingDevice.name,
+                isSubmitting = state.isSubmittingPin,
+                errorMessage = state.errorMessage,
+                onSubmitPin = viewModel::submitPairingPin,
+                onCancel = viewModel::cancelPairing,
             )
         }
     }
@@ -728,13 +779,21 @@ private fun AppsGridBody(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(RemoteAccentCyan.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Default.Apps, contentDescription = null, tint = RemoteAccentCyan)
+                            if (!app.iconUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = app.iconUrl,
+                                    contentDescription = app.name,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(Icons.Default.Apps, contentDescription = null, tint = RemoteAccentCyan)
+                            }
                         }
                         Text(
                             text = app.name,
