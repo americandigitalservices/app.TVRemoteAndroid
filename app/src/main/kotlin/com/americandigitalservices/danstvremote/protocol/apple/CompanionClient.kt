@@ -49,6 +49,7 @@ class CompanionClient(
     private var pairingSalt: ByteArray? = null
     private var pairingServerPubKey: ByteArray? = null
     private var cachedTextSessionUuid: ByteArray? = null
+    private var lastSentLiveText: String = ""
     private val baseTimeNs: Long = System.nanoTime()
 
     @Volatile
@@ -352,6 +353,45 @@ class CompanionClient(
         withContext(Dispatchers.IO) { sendHidButtonLocked(hidCode, state = 2) }
     }
 
+    suspend fun sendTouchPoint(x: Int, y: Int, phase: Int) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            sendTouchLocked(x, y, phase)
+        }
+    }
+
+    suspend fun updateLiveText(newText: String) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val uuid = cachedTextSessionUuid ?: run {
+                runCatching { sendOpackRequestLocked("_tiStop", emptyMap()) }
+                val resp = sendOpackRequestLocked("_tiStart", emptyMap())
+                val tiData = ((resp["_c"] as? OpackValue.Dict)?.entries?.get("_tiD") as? OpackValue.Bytes)?.value
+                    ?: throw Exception("Open a text field on Apple TV first")
+                RtiPayloadHelper.extractSessionUuid(tiData)?.also { cachedTextSessionUuid = it }
+                    ?: throw Exception("Could not read Apple TV keyboard session")
+            }
+            if (newText.startsWith(lastSentLiveText)) {
+                val added = newText.substring(lastSentLiveText.length)
+                if (added.isNotEmpty()) {
+                    val insert = RtiPayloadHelper.buildInputTextPayload(uuid, added)
+                    sendOpackEventLocked("_tiC", linkedMapOf("_tiV" to OpackValue.IntVal(1), "_tiD" to OpackValue.Bytes(insert)))
+                }
+            } else {
+                val clear = RtiPayloadHelper.buildClearTextPayload(uuid)
+                sendOpackEventLocked("_tiC", linkedMapOf("_tiV" to OpackValue.IntVal(1), "_tiD" to OpackValue.Bytes(clear)))
+                if (newText.isNotEmpty()) {
+                    val insert = RtiPayloadHelper.buildInputTextPayload(uuid, newText)
+                    sendOpackEventLocked("_tiC", linkedMapOf("_tiV" to OpackValue.IntVal(1), "_tiD" to OpackValue.Bytes(insert)))
+                }
+            }
+            lastSentLiveText = newText
+        }
+    }
+
+    fun resetLiveText() {
+        lastSentLiveText = ""
+        cachedTextSessionUuid = null
+    }
+
     suspend fun sendSwipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Int = 160) = mutex.withLock {
         val steps = maxOf(4, durationMs / 16)
         withContext(Dispatchers.IO) { sendTouchLocked(startX, startY, phase = 1) }
@@ -525,6 +565,8 @@ class CompanionClient(
     private fun disconnectLocked() {
         isConnected = false
         cipher = null
+        cachedTextSessionUuid = null
+        lastSentLiveText = ""
         runCatching { socket?.close() }
         socket = null
         input = null
@@ -643,6 +685,7 @@ class CompanionClient(
             "home", "exit" -> 7
             "volume_up" -> 8
             "volume_down" -> 9
+            "search", "siri" -> 10
             "turn_off" -> HID_SLEEP
             "turn_on" -> HID_WAKE
             "play_pause", "play", "pause" -> 14

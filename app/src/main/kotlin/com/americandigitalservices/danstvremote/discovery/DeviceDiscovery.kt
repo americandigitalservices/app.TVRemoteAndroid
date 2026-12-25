@@ -215,6 +215,21 @@ object DeviceDiscovery {
         sonyJob?.await()?.let { found.add(it) }
         philipsJob?.await()?.let { found.add(it) }
         panasonicJob?.await()?.let { found.add(it) }
+        if (found.none { it.platform == TVPlatform.PANASONIC || it.platform == TVPlatform.SAMSUNG } && 55000 in verifiedPorts) {
+            // 2011–2013 Samsung D/E/F legacy TCP :55000 fallback when :55000 is not Panasonic VIERA
+            found.add(
+                DiscoveredEndpoint(
+                    name = "Samsung Legacy TV ($host)",
+                    host = host,
+                    platform = TVPlatform.SAMSUNG,
+                    model = "Samsung D/E/F Series",
+                    os = "Orsay (Legacy)",
+                    deviceId = "samsung-legacy-$host",
+                    servicePort = 55000,
+                    macAddress = ssdpMac,
+                )
+            )
+        }
         vestelJob?.await()?.let { found.add(it) }
         sharpJob?.await()?.let { found.add(it) }
         hisenseJob?.await()?.let { found.add(it) }

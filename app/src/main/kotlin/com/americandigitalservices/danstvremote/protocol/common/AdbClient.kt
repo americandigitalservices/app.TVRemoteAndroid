@@ -395,8 +395,13 @@ class AdbClient(
             "play_pause" -> 85
             "play" -> 126
             "pause" -> 127
+            "stop" -> 86
             "skip_forward" -> 90
-            "skip_backward", "rewind" -> 89
+            "skip_backward", "rewind", "instant_replay" -> 89
+            "search" -> 84
+            "tv_tuner" -> 170
+            "channel_prev" -> 229
+            "num_dash" -> 69
             "volume_up" -> 24
             "volume_down" -> 25
             "mute" -> 164

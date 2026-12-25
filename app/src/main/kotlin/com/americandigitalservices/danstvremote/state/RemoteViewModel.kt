@@ -144,6 +144,12 @@ enum class PairingTarget(
     ),
 }
 
+enum class TouchSensitivity(val label: String, val multiplier: Float) {
+    SLOW("Slow", 0.65f),
+    MEDIUM("Medium", 1.0f),
+    FAST("Fast", 1.5f),
+}
+
 data class RemoteUiState(
     val isScanning: Boolean = false,
     val isConnecting: Boolean = false,
@@ -156,6 +162,8 @@ data class RemoteUiState(
     val appIconPaths: Map<String, String> = emptyMap(),
     val isDemoMode: Boolean = false,
     val hardwareVolumeKeysEnabled: Boolean = true,
+    val touchSensitivity: TouchSensitivity = TouchSensitivity.MEDIUM,
+    val appleTvKeyboardFocused: Boolean = false,
     val pairingDevice: TVDevice? = null,
     val pairingTarget: PairingTarget? = null,
     val isSubmittingPin: Boolean = false,
@@ -187,6 +195,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         private const val PREFS_NAME = "danstvremote_prefs"
         private const val KEY_LAST_DEVICE_ID = "lastConnectedDeviceId"
         private const val KEY_HARDWARE_VOLUME_KEYS = "hardwareVolumeKeysEnabled"
+        private const val KEY_TOUCH_SENSITIVITY = "touchSensitivity"
 
         val demoAppsList = listOf(
             TVApp(id = "com.netflix.Netflix", name = "Netflix"),
@@ -243,12 +252,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var pairingSharpClient: SharpAquosClient? = null
     private var pairingJob: Job? = null
     private var nowPlayingJob: Job? = null
+    private var appleTvTickerJob: Job? = null
     private var iconLoadJob: Job? = null
+    private var lastTouchSendMs: Long = 0L
+    private var touchX: Int = 500
+    private var touchY: Int = 500
+    private var discreteAccumX: Float = 0f
+    private var discreteAccumY: Float = 0f
 
     private val _uiState = MutableStateFlow(
         RemoteUiState(
             hiddenDeviceCount = store.hiddenDeviceIds.size,
             hardwareVolumeKeysEnabled = prefs.getBoolean(KEY_HARDWARE_VOLUME_KEYS, true),
+            touchSensitivity = TouchSensitivity.entries.firstOrNull {
+                it.name == prefs.getString(KEY_TOUCH_SENSITIVITY, TouchSensitivity.MEDIUM.name)
+            } ?: TouchSensitivity.MEDIUM,
         )
     )
     val uiState: StateFlow<RemoteUiState> = _uiState.asStateFlow()
@@ -431,6 +449,96 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(hardwareVolumeKeysEnabled = enabled) }
     }
 
+    fun setTouchSensitivity(sensitivity: TouchSensitivity) {
+        prefs.edit().putString(KEY_TOUCH_SENSITIVITY, sensitivity.name).apply()
+        _uiState.update { it.copy(touchSensitivity = sensitivity) }
+    }
+
+    /** Called on Activity.onResume() to transparently restore dropped sockets after tablet sleep. */
+    fun reconnectIfNeeded() {
+        val state = _uiState.value
+        if (state.isDemoMode || state.isConnecting) return
+        val dev = state.connectedDevice ?: return
+        val needsReconnect = when (dev.platform) {
+            TVPlatform.APPLE_TV -> companionClient?.isConnected != true ||
+                (dev.airplayPaired && airPlayMrpClient?.isConnected != true)
+            TVPlatform.SAMSUNG -> when {
+                dev.servicePort == 55000 -> false
+                dev.servicePort == 8000 -> samsungEncryptedClient?.isConnected != true
+                else -> samsungClient?.isConnected != true
+            }
+            TVPlatform.LG -> dev.servicePort != 8080 && lgClient?.isConnected != true
+            TVPlatform.ANDROID_TV -> !dev.fireTVUseADB && androidTvClient?.isConnected != true
+            TVPlatform.HISENSE -> hisenseClient?.isConnected != true
+            else -> false
+        }
+        if (needsReconnect) {
+            viewModelScope.launch {
+                reconnectSilently(dev)
+            }
+        }
+    }
+
+    private suspend fun reconnectSilently(dev: TVDevice): Boolean = runCatching {
+        val stored = store.credentials(dev.id)
+        when (dev.platform) {
+            TVPlatform.APPLE_TV -> {
+                if (companionClient?.isConnected != true) {
+                    val creds = stored?.companion ?: return false
+                    val c = CompanionClient(dev.address, dev.companionPort.takeIf { it > 0 } ?: 49153)
+                    c.connect(creds)
+                    companionClient?.disconnect()
+                    companionClient = c
+                }
+                if (dev.airplayPaired && airPlayMrpClient?.isConnected != true) {
+                    stored?.airplay?.let { connectAppleTvAirPlayMrp(dev, it) }
+                }
+                true
+            }
+            TVPlatform.SAMSUNG -> {
+                val tok = stored?.samsungToken ?: return false
+                if (dev.servicePort == 8000 || SamsungEncryptedClient.isEncryptedToken(tok)) {
+                    val dec = SamsungEncryptedClient.decodeStoredCredential(tok) ?: return false
+                    val c = SamsungEncryptedClient(dev.address)
+                    c.connect(dec.first, dec.second)
+                    samsungEncryptedClient?.disconnect()
+                    samsungEncryptedClient = c
+                } else {
+                    val c = SamsungTvClient(dev.address, dev.servicePort.takeIf { it > 0 } ?: 8002)
+                    c.connect(tok.takeIf { it != "approved" }, timeoutMs = 8_000)
+                    samsungClient?.disconnect()
+                    samsungClient = c
+                }
+                true
+            }
+            TVPlatform.LG -> {
+                val key = stored?.lgClientKey ?: return false
+                val c = LgTvClient(dev.address, dev.servicePort.takeIf { it > 0 } ?: 3001)
+                c.connect(key, timeoutMs = 8_000)
+                lgClient?.disconnect()
+                lgClient = c
+                true
+            }
+            TVPlatform.ANDROID_TV -> {
+                if (dev.fireTVUseADB) return false
+                val c = AndroidTvClient(dev.address, remotePort = dev.servicePort.takeIf { it > 0 } ?: 6466, keyDir = configDir)
+                c.connectNative()
+                androidTvClient?.disconnect()
+                androidTvClient = c
+                true
+            }
+            TVPlatform.HISENSE -> {
+                val cid = stored?.hisenseClientId ?: return false
+                val c = HisenseVidaaClient(dev.address, dev.servicePort.takeIf { it > 0 } ?: 36669, cid)
+                c.connect()
+                hisenseClient?.disconnect()
+                hisenseClient = c
+                true
+            }
+            else -> false
+        }
+    }.getOrDefault(false)
+
     // MARK: - Connect & Pairing
 
     fun connect(device: TVDevice) {
@@ -547,10 +655,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             host = device.address,
             port = device.airplayPort.takeIf { it > 0 } ?: 7000,
             onNowPlaying = { np -> _uiState.update { it.copy(nowPlaying = np) } },
+            onKeyboardFocusChange = { focused -> _uiState.update { it.copy(appleTvKeyboardFocused = focused) } },
         )
         airPlayMrpClient = mrp
         viewModelScope.launch {
-            runCatching { mrp.connect(apCreds) }
+            if (runCatching { mrp.connect(apCreds) }.isSuccess) {
+                startAppleTvNowPlayingTicker()
+            }
+        }
+    }
+
+    private fun startAppleTvNowPlayingTicker() {
+        appleTvTickerJob?.cancel()
+        appleTvTickerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1_000)
+                val mrp = airPlayMrpClient ?: break
+                if (mrp.isConnected && _uiState.value.nowPlaying?.deviceState == "Playing") {
+                    _uiState.update { it.copy(nowPlaying = mrp.buildNowPlayingSnapshot()) }
+                }
+            }
         }
     }
 
@@ -1552,6 +1676,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private fun disconnectInternal() {
         nowPlayingJob?.cancel()
         nowPlayingJob = null
+        appleTvTickerJob?.cancel()
+        appleTvTickerJob = null
+        _uiState.update { it.copy(appleTvKeyboardFocused = false) }
         disconnectClients()
     }
 
@@ -1588,7 +1715,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         viewModelScope.launch {
-            try {
+            suspend fun dispatchOnce() {
                 if (action == "turn_on" && dev.macAddress != null) {
                     WakeOnLan.send(dev.macAddress, dev.address)
                     _uiState.update { it.copy(statusMessage = "Sent Wake-on-LAN to ${dev.name}") }
@@ -1623,37 +1750,83 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     TVPlatform.SHARP -> sharpClient?.sendCommand(action)
                     TVPlatform.HISENSE -> hisenseClient?.sendCommand(action)
                 }
+            }
+            try {
+                dispatchOnce()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = e.message ?: "Command failed") }
+                if (reconnectSilently(dev)) {
+                    runCatching { dispatchOnce() }.onFailure { err ->
+                        _uiState.update { it.copy(errorMessage = err.message ?: "Command failed") }
+                    }
+                } else {
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Command failed") }
+                }
             }
         }
     }
 
-    fun sendTouchSwipe(dx: Float, dy: Float) {
+    fun touchBegan() {
+        touchX = 500
+        touchY = 500
+        discreteAccumX = 0f
+        discreteAccumY = 0f
+        lastTouchSendMs = System.currentTimeMillis()
+        val dev = _uiState.value.connectedDevice ?: return
+        if (!_uiState.value.isDemoMode && dev.platform == TVPlatform.APPLE_TV && companionClient != null) {
+            viewModelScope.launch { runCatching { companionClient?.sendTouchPoint(500, 500, phase = 1) } }
+        }
+    }
+
+    fun touchMoved(deltaX: Float, deltaY: Float, surfaceSizePx: Float) {
         val state = _uiState.value
-        val dominant = if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
-            if (dx > 0f) "right" else "left"
+        val mult = state.touchSensitivity.multiplier
+        val dev = state.connectedDevice ?: return
+        if (!state.isDemoMode && dev.platform == TVPlatform.APPLE_TV && companionClient != null) {
+            val scale = (1000f / surfaceSizePx.coerceAtLeast(120f)) * mult
+            touchX = (touchX + (deltaX * scale).toInt()).coerceIn(0, 1000)
+            touchY = (touchY + (deltaY * scale).toInt()).coerceIn(0, 1000)
+            val now = System.currentTimeMillis()
+            if (now - lastTouchSendMs >= 16L) {
+                lastTouchSendMs = now
+                val x = touchX
+                val y = touchY
+                viewModelScope.launch { runCatching { companionClient?.sendTouchPoint(x, y, phase = 3) } }
+            }
         } else {
-            if (dy > 0f) "down" else "up"
+            discreteAccumX += deltaX * mult
+            discreteAccumY += deltaY * mult
+            val stepPx = 72f
+            when {
+                discreteAccumX >= stepPx -> { discreteAccumX = 0f; discreteAccumY = 0f; sendCommand("right") }
+                discreteAccumX <= -stepPx -> { discreteAccumX = 0f; discreteAccumY = 0f; sendCommand("left") }
+                discreteAccumY >= stepPx -> { discreteAccumX = 0f; discreteAccumY = 0f; sendCommand("down") }
+                discreteAccumY <= -stepPx -> { discreteAccumX = 0f; discreteAccumY = 0f; sendCommand("up") }
+            }
         }
-        if (state.isDemoMode) {
-            handleDemoCommand(dominant)
-            return
+    }
+
+    fun touchEnded() {
+        val dev = _uiState.value.connectedDevice ?: return
+        if (!_uiState.value.isDemoMode && dev.platform == TVPlatform.APPLE_TV && companionClient != null) {
+            val x = touchX
+            val y = touchY
+            viewModelScope.launch { runCatching { companionClient?.sendTouchPoint(x, y, phase = 4) } }
         }
+    }
+
+    fun updateLiveText(newText: String) {
+        val state = _uiState.value
+        if (state.isDemoMode) return
         val dev = state.connectedDevice ?: return
         if (dev.platform == TVPlatform.APPLE_TV && companionClient != null) {
             viewModelScope.launch {
-                val (endX, endY) = when (dominant) {
-                    "right" -> 880 to 500
-                    "left" -> 120 to 500
-                    "down" -> 500 to 880
-                    else -> 500 to 120
-                }
-                runCatching { companionClient?.sendSwipe(500, 500, endX, endY) }
+                runCatching { companionClient?.updateLiveText(newText) }
             }
-        } else {
-            sendCommand(dominant)
         }
+    }
+
+    fun resetLiveText() {
+        companionClient?.resetLiveText()
     }
 
     fun sendText(text: String) {

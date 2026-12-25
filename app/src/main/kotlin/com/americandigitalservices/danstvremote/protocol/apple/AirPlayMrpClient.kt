@@ -36,6 +36,7 @@ class AirPlayMrpClient(
     val host: String,
     val port: Int = 7000,
     private val onNowPlaying: (NowPlayingInfo) -> Unit = {},
+    private val onKeyboardFocusChange: (Boolean) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rtspMutex = Mutex()
@@ -515,6 +516,12 @@ class AirPlayMrpClient(
                 val path = MrpPlayerPath.parse(pathData)
                 synchronized(stateLock) { clients[path.clientBundleId]?.players?.remove(path.playerId) }
                 emitNowPlaying()
+            }
+            MrpMessageType.KEYBOARD_MESSAGE -> {
+                val inner = msg.firstBytes(28) ?: return
+                val kbState = ProtoReader(inner).firstInt(1) ?: return
+                // 3 = DidBeginEditing, 4 = Editing, 5 = TextDidChange
+                onKeyboardFocusChange(kbState == 3L || kbState == 4L || kbState == 5L)
             }
         }
     }
