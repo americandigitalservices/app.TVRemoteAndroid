@@ -1,0 +1,26 @@
+# Build & Gradle
+.gradle/
+build/
+app/build/
+captures/
+*.hprof
+
+# Local environment / IDE
+local.properties
+.idea/
+*.iml
+.DS_Store
+.cxx/
+
+# Signing & Secrets (NEVER commit keystores or passwords)
+*.jks
+*.keystore
+signing.properties
+keystore.properties
+google-services.json
+
+# Release artifacts
+dist/
+*.apk
+*.aab
+*.sha256
