@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.americandigitalservices.danstvremote.BuildConfig
 import com.americandigitalservices.danstvremote.R
 import com.americandigitalservices.danstvremote.state.RemoteUiState
+import com.americandigitalservices.danstvremote.state.TouchSensitivity
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentCyan
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentRed
 import com.americandigitalservices.danstvremote.ui.theme.RemoteBorder
@@ -95,6 +96,7 @@ fun SettingsPanelSheetContent(
     onDisconnect: () -> Unit,
     onUnhideAll: () -> Unit,
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
+    onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -174,6 +176,7 @@ fun SettingsPanelSheetContent(
                     onDisconnect = onDisconnect,
                     onUnhideAll = onUnhideAll,
                     onToggleHardwareVolumeKeys = onToggleHardwareVolumeKeys,
+                    onSelectTouchSensitivity = onSelectTouchSensitivity,
                 )
                 SettingsTab.ABOUT -> AboutTabBody()
             }
@@ -188,6 +191,7 @@ private fun SettingsTabBody(
     onDisconnect: () -> Unit,
     onUnhideAll: () -> Unit,
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
+    onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
 ) {
     SettingsCard(title = "Remote Controls", icon = Icons.AutoMirrored.Filled.VolumeUp) {
         Row(
@@ -207,6 +211,40 @@ private fun SettingsTabBody(
                 checked = state.hardwareVolumeKeysEnabled,
                 onCheckedChange = onToggleHardwareVolumeKeys,
             )
+        }
+
+        HorizontalDivider(color = RemoteBorder)
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Touchpad Sensitivity", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TouchSensitivity.entries.forEach { level ->
+                    val active = state.touchSensitivity == level
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (active) RemoteAccentCyan.copy(alpha = 0.28f) else Color.Transparent)
+                            .clickable { onSelectTouchSensitivity(level) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = level.label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) Color.White else Color.White.copy(alpha = 0.7f),
+                        )
+                    }
+                }
+            }
         }
     }
 

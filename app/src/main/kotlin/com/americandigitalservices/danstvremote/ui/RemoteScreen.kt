@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -295,19 +297,33 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                         ) {
                             RemoteTabBody(
                                 state = state,
-                                showKeyboardBar = showKeyboardBar,
+                                showKeyboardBar = showKeyboardBar || state.appleTvKeyboardFocused,
                                 keyboardText = keyboardText,
-                                onKeyboardTextChange = { keyboardText = it },
-                                onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                                onKeyboardTextChange = {
+                                    keyboardText = it
+                                    if (state.connectedDevice?.platform == TVPlatform.APPLE_TV) {
+                                        viewModel.updateLiveText(it)
+                                    }
+                                },
+                                onToggleKeyboard = {
+                                    showKeyboardBar = !showKeyboardBar
+                                    if (!showKeyboardBar) {
+                                        keyboardText = ""
+                                        viewModel.resetLiveText()
+                                    }
+                                },
                                 onSendText = {
                                     viewModel.sendText(keyboardText)
                                     keyboardText = ""
                                 },
+                                onBackspace = viewModel::sendBackspace,
                                 onSeek = viewModel::seek,
-                                onSwipe = { dx, dy ->
+                                onTouchBegan = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.sendTouchSwipe(dx, dy)
+                                    viewModel.touchBegan()
                                 },
+                                onTouchMoved = viewModel::touchMoved,
+                                onTouchEnded = viewModel::touchEnded,
                                 onEnableAppleTvNowPlaying = viewModel::startAppleTvAirPlayPairing,
                                 onCommand = ::fire,
                             )
@@ -318,7 +334,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                 modifier = Modifier.weight(0.95f).fillMaxHeight(),
                             ) {
                                 ExtendedTvControlsBody(
-                                    isRoku = state.connectedDevice?.platform == TVPlatform.ROKU,
+                                    platform = state.connectedDevice?.platform,
                                     onCommand = ::fire,
                                 )
                             }
@@ -354,19 +370,33 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                         ) {
                             RemoteTabBody(
                                 state = state,
-                                showKeyboardBar = showKeyboardBar,
+                                showKeyboardBar = showKeyboardBar || state.appleTvKeyboardFocused,
                                 keyboardText = keyboardText,
-                                onKeyboardTextChange = { keyboardText = it },
-                                onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                                onKeyboardTextChange = {
+                                    keyboardText = it
+                                    if (state.connectedDevice?.platform == TVPlatform.APPLE_TV) {
+                                        viewModel.updateLiveText(it)
+                                    }
+                                },
+                                onToggleKeyboard = {
+                                    showKeyboardBar = !showKeyboardBar
+                                    if (!showKeyboardBar) {
+                                        keyboardText = ""
+                                        viewModel.resetLiveText()
+                                    }
+                                },
                                 onSendText = {
                                     viewModel.sendText(keyboardText)
                                     keyboardText = ""
                                 },
+                                onBackspace = viewModel::sendBackspace,
                                 onSeek = viewModel::seek,
-                                onSwipe = { dx, dy ->
+                                onTouchBegan = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.sendTouchSwipe(dx, dy)
+                                    viewModel.touchBegan()
                                 },
+                                onTouchMoved = viewModel::touchMoved,
+                                onTouchEnded = viewModel::touchEnded,
                                 onEnableAppleTvNowPlaying = viewModel::startAppleTvAirPlayPairing,
                                 onCommand = ::fire,
                             )
@@ -412,7 +442,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                 Box(modifier = Modifier.weight(1f)) {
                                     if (hasExtras && rightTab == MainTab.TV_CONTROLS) {
                                         ExtendedTvControlsBody(
-                                            isRoku = state.connectedDevice?.platform == TVPlatform.ROKU,
+                                            platform = state.connectedDevice?.platform,
                                             onCommand = ::fire,
                                         )
                                     } else {
@@ -473,24 +503,38 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                             when (selectedTab) {
                                 MainTab.REMOTE -> RemoteTabBody(
                                     state = state,
-                                    showKeyboardBar = showKeyboardBar,
+                                    showKeyboardBar = showKeyboardBar || state.appleTvKeyboardFocused,
                                     keyboardText = keyboardText,
-                                    onKeyboardTextChange = { keyboardText = it },
-                                    onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                                    onKeyboardTextChange = {
+                                        keyboardText = it
+                                        if (state.connectedDevice?.platform == TVPlatform.APPLE_TV) {
+                                            viewModel.updateLiveText(it)
+                                        }
+                                    },
+                                    onToggleKeyboard = {
+                                        showKeyboardBar = !showKeyboardBar
+                                        if (!showKeyboardBar) {
+                                            keyboardText = ""
+                                            viewModel.resetLiveText()
+                                        }
+                                    },
                                     onSendText = {
                                         viewModel.sendText(keyboardText)
                                         keyboardText = ""
                                     },
+                                    onBackspace = viewModel::sendBackspace,
                                     onSeek = viewModel::seek,
-                                    onSwipe = { dx, dy ->
+                                    onTouchBegan = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.sendTouchSwipe(dx, dy)
+                                        viewModel.touchBegan()
                                     },
+                                    onTouchMoved = viewModel::touchMoved,
+                                    onTouchEnded = viewModel::touchEnded,
                                     onEnableAppleTvNowPlaying = viewModel::startAppleTvAirPlayPairing,
                                     onCommand = ::fire,
                                 )
                                 MainTab.TV_CONTROLS -> ExtendedTvControlsBody(
-                                    isRoku = state.connectedDevice?.platform == TVPlatform.ROKU,
+                                    platform = state.connectedDevice?.platform,
                                     onCommand = ::fire,
                                 )
                                 MainTab.APPS -> AppsGridBody(
@@ -586,6 +630,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                 onDisconnect = viewModel::disconnect,
                 onUnhideAll = viewModel::unhideAllDevices,
                 onToggleHardwareVolumeKeys = viewModel::setHardwareVolumeKeysEnabled,
+                onSelectTouchSensitivity = viewModel::setTouchSensitivity,
                 onDismiss = { activeSettingsTab = null },
             )
         }
@@ -601,8 +646,11 @@ private fun RemoteTabBody(
     onKeyboardTextChange: (String) -> Unit,
     onToggleKeyboard: () -> Unit,
     onSendText: () -> Unit,
+    onBackspace: () -> Unit,
     onSeek: (Int) -> Unit,
-    onSwipe: (Float, Float) -> Unit,
+    onTouchBegan: () -> Unit,
+    onTouchMoved: (Float, Float, Float) -> Unit,
+    onTouchEnded: () -> Unit,
     onEnableAppleTvNowPlaying: () -> Unit,
     onCommand: (String) -> Unit,
 ) {
@@ -624,7 +672,7 @@ private fun RemoteTabBody(
             onSeek = onSeek,
         )
 
-        // Siri-style circular clickpad with touch-hold-swipe navigation
+        // Siri-style circular clickpad with continuous touch-hold-glide navigation
         Box(
             modifier = Modifier
                 .size(236.dp)
@@ -636,20 +684,14 @@ private fun RemoteTabBody(
                 )
                 .border(1.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                 .pointerInput(Unit) {
-                    var dragX = 0f
-                    var dragY = 0f
                     detectDragGestures(
-                        onDragStart = { dragX = 0f; dragY = 0f },
+                        onDragStart = { onTouchBegan() },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            dragX += dragAmount.x
-                            dragY += dragAmount.y
+                            onTouchMoved(dragAmount.x, dragAmount.y, size.width.toFloat())
                         },
-                        onDragEnd = {
-                            if (kotlin.math.hypot(dragX.toDouble(), dragY.toDouble()) >= 36.0) {
-                                onSwipe(dragX, dragY)
-                            }
-                        },
+                        onDragEnd = { onTouchEnded() },
+                        onDragCancel = { onTouchEnded() },
                     )
                 },
             contentAlignment = Alignment.Center,
@@ -769,26 +811,63 @@ private fun RemoteTabBody(
         }
 
         if (showKeyboardBar) {
-            Row(
+            val isLiveAppleTv = state.connectedDevice?.platform == TVPlatform.APPLE_TV && !state.isDemoMode
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                OutlinedTextField(
-                    value = keyboardText,
-                    onValueChange = onKeyboardTextChange,
-                    placeholder = { Text("Type text for TV...", fontSize = 13.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(RemoteAccentCyan)
-                        .clickable { onSendText() }
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                if (state.appleTvKeyboardFocused) {
+                    Text(
+                        text = "TV keyboard active — typing syncs live",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RemoteAccentCyan,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Send", color = Color(0xFF0A111A), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    OutlinedTextField(
+                        value = keyboardText,
+                        onValueChange = onKeyboardTextChange,
+                        placeholder = {
+                            Text(
+                                if (isLiveAppleTv) "Type live to Apple TV..." else "Type text for TV...",
+                                fontSize = 13.sp,
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(RemoteSurfaceElevated)
+                            .border(1.dp, RemoteBorder, RoundedCornerShape(10.dp))
+                            .clickable { onBackspace() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Backspace,
+                            contentDescription = "Backspace",
+                            tint = RemoteTextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    if (!isLiveAppleTv) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(RemoteAccentCyan)
+                                .clickable { onSendText() }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                        ) {
+                            Text("Send", color = Color(0xFF0A111A), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                    }
                 }
             }
         }
@@ -947,7 +1026,10 @@ private fun NowPlayingCard(
 }
 
 @Composable
-private fun ExtendedTvControlsBody(isRoku: Boolean, onCommand: (String) -> Unit) {
+private fun ExtendedTvControlsBody(platform: TVPlatform?, onCommand: (String) -> Unit) {
+    val isRoku = platform == TVPlatform.ROKU
+    val isSamsung = platform == TVPlatform.SAMSUNG
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -962,11 +1044,12 @@ private fun ExtendedTvControlsBody(isRoku: Boolean, onCommand: (String) -> Unit)
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(label = "Source", modifier = Modifier.weight(1f), onClick = { onCommand("input_source") })
+            PillButton(label = "TV", modifier = Modifier.weight(1f), onClick = { onCommand("tv_tuner") })
             PillButton(label = "CH −", modifier = Modifier.weight(1f), onClick = { onCommand("channel_down") })
             PillButton(label = "CH +", modifier = Modifier.weight(1f), onClick = { onCommand("channel_up") })
-            PillButton(label = "Prev CH", modifier = Modifier.weight(1f), onClick = { onCommand("channel_prev") })
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(label = "Prev CH", modifier = Modifier.weight(1f), onClick = { onCommand("channel_prev") })
             PillButton(label = "Guide", modifier = Modifier.weight(1f), onClick = { onCommand("guide") })
             PillButton(
                 label = if (isRoku) "* Options" else "Settings",
@@ -974,7 +1057,44 @@ private fun ExtendedTvControlsBody(isRoku: Boolean, onCommand: (String) -> Unit)
                 onClick = { onCommand(if (isRoku) "info" else "settings_menu") },
             )
             PillButton(label = "CC", modifier = Modifier.weight(1f), onClick = { onCommand("captions") })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(
+                label = if (isRoku) "Replay ↺" else "Search",
+                modifier = Modifier.weight(1f),
+                onClick = { onCommand(if (isRoku) "instant_replay" else "search") },
+            )
+            if (isSamsung) {
+                PillButton(label = "Tools", modifier = Modifier.weight(1f), onClick = { onCommand("tools") })
+            } else if (isRoku) {
+                PillButton(label = "Search", modifier = Modifier.weight(1f), onClick = { onCommand("search") })
+            }
+            PillButton(label = "Info", modifier = Modifier.weight(1f), onClick = { onCommand("info") })
             PillButton(label = "Exit", modifier = Modifier.weight(1f), onClick = { onCommand("exit") })
+        }
+
+        Text("Playback", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                Icons.Default.FastRewind to "rewind",
+                Icons.Default.PlayArrow to "play",
+                Icons.Default.Pause to "pause",
+                Icons.Default.Stop to "stop",
+                Icons.Default.FastForward to "skip_forward",
+            ).forEach { (icon, cmd) ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(RemoteSurfaceElevated)
+                        .border(1.dp, RemoteBorder, RoundedCornerShape(10.dp))
+                        .clickable { onCommand(cmd) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, contentDescription = cmd, tint = RemoteTextPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
         }
 
         Text("Color Keys", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1002,14 +1122,15 @@ private fun ExtendedTvControlsBody(isRoku: Boolean, onCommand: (String) -> Unit)
             listOf("1", "2", "3"),
             listOf("4", "5", "6"),
             listOf("7", "8", "9"),
-            listOf(if (isRoku) "*" else "Info", "0", "Exit"),
+            listOf(if (isRoku) "*" else "−", "0", "↵"),
         )
         rows.forEach { row ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { label ->
                     val cmd = when (label) {
-                        "Info", "*" -> "info"
-                        "Exit" -> "exit"
+                        "*" -> "info"
+                        "−" -> "num_dash"
+                        "↵" -> "select"
                         else -> "num_$label"
                     }
                     PillButton(label = label, modifier = Modifier.weight(1f), onClick = { onCommand(cmd) })
