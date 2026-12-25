@@ -1,15 +1,22 @@
 package com.americandigitalservices.danstvremote
 
+import com.americandigitalservices.danstvremote.protocol.apple.AirPlayMrpClient
+import com.americandigitalservices.danstvremote.protocol.apple.BPValue
+import com.americandigitalservices.danstvremote.protocol.apple.BPlistReader
+import com.americandigitalservices.danstvremote.protocol.apple.BPlistWriter
 import com.americandigitalservices.danstvremote.protocol.apple.CompanionClient
 import com.americandigitalservices.danstvremote.protocol.apple.CompanionFrameCipher
 import com.americandigitalservices.danstvremote.protocol.apple.HapCrypto
 import com.americandigitalservices.danstvremote.protocol.apple.HapSession
 import com.americandigitalservices.danstvremote.protocol.apple.HapSrpClient
+import com.americandigitalservices.danstvremote.protocol.apple.MrpMessageBuilder
+import com.americandigitalservices.danstvremote.protocol.apple.MrpMessageType
 import com.americandigitalservices.danstvremote.protocol.apple.Opack
 import com.americandigitalservices.danstvremote.protocol.apple.OpackValue
 import com.americandigitalservices.danstvremote.protocol.apple.ProtoReader
 import com.americandigitalservices.danstvremote.protocol.apple.ProtoVarint
 import com.americandigitalservices.danstvremote.protocol.apple.ProtoWriter
+import com.americandigitalservices.danstvremote.protocol.apple.RtiPayloadHelper
 import com.americandigitalservices.danstvremote.protocol.apple.Tlv8
 import com.americandigitalservices.danstvremote.protocol.apple.TlvTag
 import org.junit.Assert.assertArrayEquals
@@ -169,5 +176,69 @@ class AppleTvCryptoTest {
         // Verify HID sleep/wake codes match tvOS Companion Link
         assertEquals(12, CompanionClient.mapCommandToHidCode("turn_off"))
         assertEquals(13, CompanionClient.mapCommandToHidCode("turn_on"))
+    }
+
+    @Test
+    fun bplistWriterRtiPayloadAndAirPlayMrpStateMachine() {
+        // BPlistWriter -> BPlistReader round-trip
+        val bplist = BPlistWriter.write(
+            BPValue.Dict.of(
+                "isRemoteControlOnly" to BPValue.Bool(true),
+                "eventPort" to BPValue.IntVal(49152),
+                "name" to BPValue.Str("Dan's TV Remote"),
+                "raw" to BPValue.Bytes(byteArrayOf(1, 2, 3, 4)),
+            )
+        )
+        val parsed = BPlistReader.parseDictionary(bplist)!!
+        assertEquals(true, parsed["isRemoteControlOnly"])
+        assertEquals(49152L, parsed["eventPort"])
+        assertEquals("Dan's TV Remote", parsed["name"])
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), parsed["raw"] as ByteArray)
+
+        // RTI keyboard payload UUID extraction round-trip
+        val sessionUuid = ByteArray(16) { (it + 0x10).toByte() }
+        val rtiBytes = RtiPayloadHelper.buildInputTextPayload(sessionUuid, "Hello TV")
+        assertArrayEquals(sessionUuid, RtiPayloadHelper.extractSessionUuid(rtiBytes))
+
+        // AirPlay MRP state machine: explicit Netflix client beats background paused YouTube
+        val mrp = AirPlayMrpClient("127.0.0.1")
+        val setNpClient = MrpMessageBuilder.wrap(MrpMessageType.SET_NOW_PLAYING_CLIENT, extensionField = 50) {
+            writeMessage(1) {
+                writeString(2, "com.netflix.Netflix")
+                writeString(7, "Netflix")
+            }
+        }
+        val ytPaused = MrpMessageBuilder.wrap(MrpMessageType.SET_STATE, extensionField = 9) {
+            writeVarintField(6, 2) // Paused
+            writeMessage(9) {
+                writeMessage(2) {
+                    writeString(2, "com.google.ios.youtube")
+                    writeString(7, "YouTube")
+                }
+            }
+        }
+        val netflixPlaying = MrpMessageBuilder.wrap(MrpMessageType.SET_STATE, extensionField = 9) {
+            writeVarintField(6, 1) // Playing
+            writeMessage(1) {
+                writeString(9, "Stranger Things")
+                writeDouble(3, 3600.0)
+                writeDouble(4, 120.0)
+            }
+            writeMessage(9) {
+                writeMessage(2) {
+                    writeString(2, "com.netflix.Netflix")
+                    writeString(7, "Netflix")
+                }
+            }
+        }
+        mrp.handleMrpProtobuf(setNpClient)
+        mrp.handleMrpProtobuf(ytPaused)
+        mrp.handleMrpProtobuf(netflixPlaying)
+        val snap = mrp.buildNowPlayingSnapshot()
+        assertEquals("Netflix", snap.appName)
+        assertEquals("Stranger Things", snap.title)
+        assertEquals("Playing", snap.deviceState)
+        assertEquals(3600, snap.totalTime)
+        assertEquals(120, snap.position)
     }
 }

@@ -48,6 +48,8 @@ class CompanionClient(
     // In-progress pair-setup state
     private var pairingSalt: ByteArray? = null
     private var pairingServerPubKey: ByteArray? = null
+    private var cachedTextSessionUuid: ByteArray? = null
+    private val baseTimeNs: Long = System.nanoTime()
 
     @Volatile
     var isConnected: Boolean = false
@@ -316,10 +318,30 @@ class CompanionClient(
                     linkedMapOf("ProtocolVersionKey" to OpackValue.Str("1.2")),
                 )
             }
+            runCatching {
+                val tiResp = sendOpackRequestLocked("_tiStart", emptyMap())
+                val tiData = ((tiResp["_c"] as? OpackValue.Dict)?.entries?.get("_tiD") as? OpackValue.Bytes)?.value
+                if (tiData != null) {
+                    cachedTextSessionUuid = RtiPayloadHelper.extractSessionUuid(tiData)
+                }
+            }
         }
     }
 
     suspend fun sendCommand(command: String) = mutex.withLock {
+        if (command == "skip_forward" || command == "skip_backward") {
+            val delta = if (command == "skip_forward") 15.0 else -15.0
+            withContext(Dispatchers.IO) {
+                sendOpackRequestLocked(
+                    "_mcc",
+                    linkedMapOf(
+                        "_mcc" to OpackValue.IntVal(7),
+                        "_skpS" to OpackValue.DoubleVal(delta),
+                    ),
+                )
+            }
+            return@withLock
+        }
         val hidCode = mapCommandToHidCode(command) ?: return@withLock
         if (hidCode == HID_SLEEP || hidCode == HID_WAKE) {
             withContext(Dispatchers.IO) { sendHidButtonLocked(hidCode, state = 2) }
@@ -328,6 +350,49 @@ class CompanionClient(
         withContext(Dispatchers.IO) { sendHidButtonLocked(hidCode, state = 1) }
         delay(40)
         withContext(Dispatchers.IO) { sendHidButtonLocked(hidCode, state = 2) }
+    }
+
+    suspend fun sendSwipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Int = 160) = mutex.withLock {
+        val steps = maxOf(4, durationMs / 16)
+        withContext(Dispatchers.IO) { sendTouchLocked(startX, startY, phase = 1) }
+        for (i in 1 until steps) {
+            delay(16)
+            val t = i.toDouble() / steps.toDouble()
+            val x = (startX + (endX - startX) * t).toInt()
+            val y = (startY + (endY - startY) * t).toInt()
+            withContext(Dispatchers.IO) { sendTouchLocked(x, y, phase = 3) }
+        }
+        delay(16)
+        withContext(Dispatchers.IO) { sendTouchLocked(endX, endY, phase = 4) }
+    }
+
+    suspend fun sendText(text: String, clearPrevious: Boolean = false) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val uuid = cachedTextSessionUuid ?: run {
+                runCatching { sendOpackRequestLocked("_tiStop", emptyMap()) }
+                val resp = sendOpackRequestLocked("_tiStart", emptyMap())
+                val tiData = ((resp["_c"] as? OpackValue.Dict)?.entries?.get("_tiD") as? OpackValue.Bytes)?.value
+                    ?: throw Exception("Open a text field on Apple TV first")
+                RtiPayloadHelper.extractSessionUuid(tiData)?.also { cachedTextSessionUuid = it }
+                    ?: throw Exception("Could not read Apple TV keyboard session")
+            }
+            if (clearPrevious) {
+                val clear = RtiPayloadHelper.buildClearTextPayload(uuid)
+                sendOpackEventLocked("_tiC", linkedMapOf("_tiV" to OpackValue.IntVal(1), "_tiD" to OpackValue.Bytes(clear)))
+            }
+            if (text.isNotEmpty()) {
+                val insert = RtiPayloadHelper.buildInputTextPayload(uuid, text)
+                sendOpackEventLocked("_tiC", linkedMapOf("_tiV" to OpackValue.IntVal(1), "_tiD" to OpackValue.Bytes(insert)))
+            }
+        }
+    }
+
+    suspend fun sendBackspace() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val uuid = cachedTextSessionUuid ?: return@withContext
+            val clear = RtiPayloadHelper.buildClearTextPayload(uuid)
+            sendOpackEventLocked("_tiC", linkedMapOf("_tiV" to OpackValue.IntVal(1), "_tiD" to OpackValue.Bytes(clear)))
+        }
     }
 
     suspend fun launchApp(bundleId: String) = mutex.withLock {
@@ -352,6 +417,37 @@ class CompanionClient(
 
     fun disconnect() {
         disconnectLocked()
+    }
+
+    private fun sendTouchLocked(x: Int, y: Int, phase: Int) {
+        val cx = x.coerceIn(0, 1000).toLong()
+        val cy = y.coerceIn(0, 1000).toLong()
+        val ns = (System.nanoTime() - baseTimeNs).coerceAtLeast(0L)
+        sendOpackEventLocked(
+            "_hidT",
+            linkedMapOf(
+                "_ns" to OpackValue.IntVal(ns),
+                "_tFg" to OpackValue.IntVal(1),
+                "_cx" to OpackValue.IntVal(cx),
+                "_tPh" to OpackValue.IntVal(phase.toLong()),
+                "_cy" to OpackValue.IntVal(cy),
+            ),
+        )
+    }
+
+    private fun sendOpackEventLocked(id: String, content: Map<String, OpackValue>) {
+        val xid = xidGen.getAndIncrement().toLong()
+        val payload = Opack.pack(
+            OpackValue.Dict(
+                linkedMapOf(
+                    "_i" to OpackValue.Str(id),
+                    "_t" to OpackValue.IntVal(1),
+                    "_x" to OpackValue.IntVal(xid),
+                    "_c" to OpackValue.Dict(content),
+                )
+            )
+        )
+        sendFrameLocked(FRAME_E_OPACK, payload)
     }
 
     private fun sendHidButtonLocked(hidCode: Int, state: Int) {

@@ -275,6 +275,7 @@ data class NowPlayingInfo(
     val totalTime: Int? = null,
     val appName: String? = null,
     val appId: String? = null,
+    val artworkBase64: String? = null,
     val error: String? = null,
 )
 
@@ -303,6 +304,7 @@ data class DeviceGroupMetadata(
 data class StoredDeviceCredentials(
     val platform: TVPlatform? = null,
     val companion: HapCredentials? = null,
+    val airplay: HapCredentials? = null,
     val samsungToken: String? = null,
     val samsungMac: String? = null,
     val fireTVClientToken: String? = null,
