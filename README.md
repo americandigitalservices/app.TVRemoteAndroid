@@ -114,13 +114,13 @@ make build
 make deploy
 
 # Build signed release APK + Play Store AAB into dist/
-make release VERSION=1.0.0
+make release VERSION=1.15.0
 
 # Build signed release APK and install/launch on connected device
-make deploy-release VERSION=1.0.0
+make deploy-release VERSION=1.15.0
 
 # Tag and publish signed release APK + SHA-256 to GitHub Releases
-make publish VERSION=1.0.0
+make publish VERSION=1.15.0
 ```
 
 ### Release Signing Configuration (Local Only)

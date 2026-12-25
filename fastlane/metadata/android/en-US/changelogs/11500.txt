@@ -1,0 +1,4 @@
+Version 1.15.0 (unified release version with Dan's TV Remote for Apple):
+• Added 6 local AV Receiver & Soundbar ecosystems (zero-PIN): Denon/Marantz AVR & HEOS, Yamaha MusicCast, Sonos (with Now Playing & HDMI-ARC TV switch), Onkyo/Pioneer/Integra eISCP, Samsung Wi-Fi Soundbars, and LG Wi-Fi Soundbars
+• Added Linked Audio Output per TV in Settings — route Volume ± and Mute (including hardware volume buttons) to your AVR/soundbar while controlling your TV
+• Added MIT license, GitHub Actions CI, and Fastlane store metadata
