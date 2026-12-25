@@ -1,0 +1,802 @@
+package com.americandigitalservices.danstvremote.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.americandigitalservices.danstvremote.model.NowPlayingInfo
+import com.americandigitalservices.danstvremote.model.TVApp
+import com.americandigitalservices.danstvremote.model.TVCapability
+import com.americandigitalservices.danstvremote.state.RemoteUiState
+import com.americandigitalservices.danstvremote.state.RemoteViewModel
+import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentCyan
+import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentGreen
+import com.americandigitalservices.danstvremote.ui.theme.RemoteBackground
+import com.americandigitalservices.danstvremote.ui.theme.RemoteBorder
+import com.americandigitalservices.danstvremote.ui.theme.RemoteSurface
+import com.americandigitalservices.danstvremote.ui.theme.RemoteSurfaceElevated
+
+private enum class MainTab(val label: String) {
+    REMOTE("Remote"),
+    TV_CONTROLS("TV"),
+    APPS("Apps"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RemoteScreen(viewModel: RemoteViewModel) {
+    val state by viewModel.uiState.collectAsState()
+    val haptics = LocalHapticFeedback.current
+
+    var selectedTab by remember { mutableStateOf(MainTab.REMOTE) }
+    var showMenu by remember { mutableStateOf(false) }
+    var activeSettingsTab by remember { mutableStateOf<SettingsTab?>(null) }
+    var showKeyboardBar by remember { mutableStateOf(false) }
+    var keyboardText by remember { mutableStateOf("") }
+    var appSearch by remember { mutableStateOf("") }
+
+    val hasExtras = TVCapability.EXTENDED_CONTROLS in state.currentCapabilities
+    val tabs = remember(hasExtras) {
+        if (hasExtras) listOf(MainTab.REMOTE, MainTab.TV_CONTROLS, MainTab.APPS)
+        else listOf(MainTab.REMOTE, MainTab.APPS)
+    }
+
+    fun fire(action: String) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        viewModel.sendCommand(action)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(RemoteBackground)
+            .safeDrawingPadding()
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Header bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable { activeSettingsTab = SettingsTab.SETTINGS }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (state.connectedDevice != null) RemoteAccentGreen else Color(0xFFF59E0B)),
+                )
+                Icon(
+                    imageVector = Icons.Default.Tv,
+                    contentDescription = null,
+                    tint = RemoteAccentCyan,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = state.connectedDevice?.name ?: "Select TV",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // Power button
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable { fire("turn_off") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PowerSettingsNew,
+                    contentDescription = "Power",
+                    tint = if (state.connectedDevice != null) Color.White else Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            // Overflow menu
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { showMenu = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreHoriz,
+                        contentDescription = "More",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Wake TV") },
+                        onClick = {
+                            showMenu = false
+                            fire("turn_on")
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Sleep / Power Off TV") },
+                        onClick = {
+                            showMenu = false
+                            fire("turn_off")
+                        },
+                    )
+                    if (TVCapability.INPUT_SOURCE in state.currentCapabilities) {
+                        DropdownMenuItem(
+                            text = { Text("Switch Input / Source") },
+                            onClick = {
+                                showMenu = false
+                                fire("input_source")
+                            },
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Settings...") },
+                        leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            activeSettingsTab = SettingsTab.SETTINGS
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("About Dan's TV Remote") },
+                        leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            activeSettingsTab = SettingsTab.ABOUT
+                        },
+                    )
+                }
+            }
+        }
+
+        // Tab switcher
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            tabs.forEach { tab ->
+                val isSelected = selectedTab == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(if (isSelected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { selectedTab = tab }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tab.label,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.65f),
+                    )
+                }
+            }
+        }
+
+        // Main tab body
+        Box(modifier = Modifier.weight(1f)) {
+            when (selectedTab) {
+                MainTab.REMOTE -> RemoteTabBody(
+                    state = state,
+                    showKeyboardBar = showKeyboardBar,
+                    keyboardText = keyboardText,
+                    onKeyboardTextChange = { keyboardText = it },
+                    onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                    onSendText = {
+                        viewModel.sendText(keyboardText)
+                        keyboardText = ""
+                    },
+                    onSeek = viewModel::seek,
+                    onCommand = ::fire,
+                )
+                MainTab.TV_CONTROLS -> ExtendedTvControlsBody(onCommand = ::fire)
+                MainTab.APPS -> AppsGridBody(
+                    apps = state.apps,
+                    searchQuery = appSearch,
+                    onSearchChange = { appSearch = it },
+                    onLaunch = { app ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.launchApp(app)
+                        selectedTab = MainTab.REMOTE
+                    },
+                )
+            }
+        }
+
+        // Status footer
+        state.statusMessage?.let { status ->
+            Text(
+                text = status,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
+
+    activeSettingsTab?.let { tab ->
+        ModalBottomSheet(
+            onDismissRequest = { activeSettingsTab = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = RemoteBackground,
+        ) {
+            SettingsPanelSheetContent(
+                state = state,
+                initialTab = tab,
+                onConnectDemo = viewModel::connectDemoTV,
+                onDisconnect = viewModel::disconnect,
+                onUnhideAll = viewModel::unhideAllDevices,
+                onDismiss = { activeSettingsTab = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemoteTabBody(
+    state: RemoteUiState,
+    showKeyboardBar: Boolean,
+    keyboardText: String,
+    onKeyboardTextChange: (String) -> Unit,
+    onToggleKeyboard: () -> Unit,
+    onSendText: () -> Unit,
+    onSeek: (Int) -> Unit,
+    onCommand: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        NowPlayingCard(nowPlaying = state.nowPlaying, onSeek = onSeek)
+
+        // Siri-style circular clickpad
+        Box(
+            modifier = Modifier
+                .size(236.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF333642), Color(0xFF21232C)),
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Directional zones
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .clickable { onCommand("up") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Up", tint = Color.White.copy(alpha = 0.78f))
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .clickable { onCommand("down") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Down", tint = Color.White.copy(alpha = 0.78f))
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 10.dp)
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .clickable { onCommand("left") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = Color.White.copy(alpha = 0.78f))
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .clickable { onCommand("right") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Right", tint = Color.White.copy(alpha = 0.78f))
+            }
+
+            // Center Select dome
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF151822))
+                    .border(1.5.dp, RemoteAccentCyan.copy(alpha = 0.55f), CircleShape)
+                    .clickable { onCommand("select") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("OK", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+            }
+        }
+
+        // 2x3 Button matrix
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RemoteActionTile(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    label = "Back",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onCommand("menu") },
+                )
+                RemoteActionTile(
+                    icon = Icons.Default.Home,
+                    label = "Home",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onCommand("home") },
+                )
+                RemoteActionTile(
+                    icon = if (state.nowPlaying?.deviceState == "Playing") Icons.Default.Pause else Icons.Default.PlayArrow,
+                    label = "Play",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onCommand("play_pause") },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RemoteActionTile(
+                    icon = Icons.AutoMirrored.Filled.VolumeOff,
+                    label = "Mute",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onCommand("mute") },
+                )
+                RemoteActionTile(
+                    icon = Icons.Default.Remove,
+                    label = "Vol −",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onCommand("volume_down") },
+                )
+                RemoteActionTile(
+                    icon = Icons.Default.Add,
+                    label = "Vol +",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onCommand("volume_up") },
+                )
+            }
+        }
+
+        if (showKeyboardBar) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = keyboardText,
+                    onValueChange = onKeyboardTextChange,
+                    placeholder = { Text("Type text for TV...", fontSize = 13.sp) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(RemoteAccentCyan)
+                        .clickable { onSendText() }
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                ) {
+                    Text("Send", color = Color(0xFF0A111A), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+            }
+        }
+
+        // Utility row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RemoteActionTile(
+                icon = Icons.Default.FastRewind,
+                label = "−15s",
+                modifier = Modifier.weight(1f),
+                onClick = { onCommand("skip_backward") },
+            )
+            RemoteActionTile(
+                icon = Icons.Default.Keyboard,
+                label = "Keyboard",
+                modifier = Modifier.weight(1f),
+                highlighted = showKeyboardBar,
+                onClick = onToggleKeyboard,
+            )
+            RemoteActionTile(
+                icon = Icons.Default.FastForward,
+                label = "+15s",
+                modifier = Modifier.weight(1f),
+                onClick = { onCommand("skip_forward") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingCard(nowPlaying: NowPlayingInfo?, onSeek: (Int) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(RemoteSurface)
+            .border(1.dp, RemoteBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(RemoteSurfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Tv, contentDescription = null, tint = RemoteAccentCyan)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = nowPlaying?.title ?: "Nothing Playing",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = nowPlaying?.appName ?: nowPlaying?.artist ?: "Idle",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            val stateLabel = nowPlaying?.deviceState ?: "Idle"
+            val isPlaying = stateLabel == "Playing"
+            Text(
+                text = stateLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isPlaying) RemoteAccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (isPlaying) RemoteAccentGreen.copy(alpha = 0.16f)
+                        else Color.White.copy(alpha = 0.08f),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+
+        val total = nowPlaying?.totalTime ?: 0
+        if (total > 0) {
+            val pos = (nowPlaying?.position ?: 0).coerceIn(0, total)
+            Slider(
+                value = pos.toFloat(),
+                onValueChange = { onSeek(it.toInt()) },
+                valueRange = 0f..total.toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = RemoteAccentCyan,
+                ),
+                modifier = Modifier.height(24.dp),
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(formatDuration(pos), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                Text(formatDuration(total), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtendedTvControlsBody(onCommand: (String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Inputs & Channels", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("HDMI 1" to "hdmi1", "HDMI 2" to "hdmi2", "HDMI 3" to "hdmi3", "HDMI 4" to "hdmi4").forEach { (label, cmd) ->
+                PillButton(label = label, modifier = Modifier.weight(1f), onClick = { onCommand(cmd) })
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(label = "Source", modifier = Modifier.weight(1f), onClick = { onCommand("input_source") })
+            PillButton(label = "CH −", modifier = Modifier.weight(1f), onClick = { onCommand("channel_down") })
+            PillButton(label = "CH +", modifier = Modifier.weight(1f), onClick = { onCommand("channel_up") })
+            PillButton(label = "Guide", modifier = Modifier.weight(1f), onClick = { onCommand("guide") })
+        }
+
+        Text("Color Keys", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                Color(0xFFEF4444) to "color_red",
+                Color(0xFF22C55E) to "color_green",
+                Color(0xFFEAB308) to "color_yellow",
+                Color(0xFF3B82F6) to "color_blue",
+            ).forEach { (color, cmd) ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(color.copy(alpha = 0.28f))
+                        .border(1.dp, color.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .clickable { onCommand(cmd) },
+                )
+            }
+        }
+
+        Text("Number Pad", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val rows = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("Info", "0", "Exit"),
+        )
+        rows.forEach { row ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { label ->
+                    val cmd = when (label) {
+                        "Info" -> "info"
+                        "Exit" -> "exit"
+                        else -> "num_$label"
+                    }
+                    PillButton(label = label, modifier = Modifier.weight(1f), onClick = { onCommand(cmd) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppsGridBody(
+    apps: List<TVApp>,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onLaunch: (TVApp) -> Unit,
+) {
+    val filtered = remember(apps, searchQuery) {
+        if (searchQuery.isBlank()) apps
+        else apps.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchChange,
+            placeholder = { Text("Search apps...", fontSize = 13.sp) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No apps available", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                contentPadding = PaddingValues(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(filtered, key = { it.id }) { app ->
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(RemoteSurface)
+                            .border(1.dp, RemoteBorder, RoundedCornerShape(14.dp))
+                            .clickable { onLaunch(app) }
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(RemoteAccentCyan.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Apps, contentDescription = null, tint = RemoteAccentCyan)
+                        }
+                        Text(
+                            text = app.name,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteActionTile(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .height(58.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (highlighted) RemoteAccentCyan.copy(alpha = 0.22f) else RemoteSurface)
+            .border(
+                1.dp,
+                if (highlighted) RemoteAccentCyan.copy(alpha = 0.6f) else RemoteBorder,
+                RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun PillButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(RemoteSurface)
+            .border(1.dp, RemoteBorder, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+private fun formatDuration(totalSeconds: Int): String {
+    val s = totalSeconds.coerceAtLeast(0)
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
