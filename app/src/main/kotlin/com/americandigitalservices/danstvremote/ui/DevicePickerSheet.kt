@@ -425,7 +425,7 @@ fun DevicePickerSheetContent(
                                                     )
                                                 } else if (!device.paired) {
                                                     val isAllowStyle = (device.platform == TVPlatform.SAMSUNG && device.servicePort != 8000) ||
-                                                        device.platform == TVPlatform.LG
+                                                        (device.platform == TVPlatform.LG && device.servicePort != 8080)
                                                     Text(
                                                         text = if (isAllowStyle) "Allow" else "Pair",
                                                         fontSize = 12.sp,

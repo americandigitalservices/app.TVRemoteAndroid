@@ -12,24 +12,90 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.Base64
 
 data class SonyDeviceInfo(val id: String, val name: String, val model: String, val macAddress: String?)
 
-/** Sony Bravia IRCC SOAP + REST client (port 80, Pre-Shared Key auth). */
+/** Sony Bravia IRCC SOAP + REST client (port 80, supports both 4-digit PIN cookie auth and Pre-Shared Key). */
 class SonyBraviaClient(val host: String, val port: Int = 80) {
     private val client = OkHttpLanClient.sessionClient()
+    private var authCookie: String? = null
     private var psk: String? = null
 
-    fun configureAuth(psk: String?) { this.psk = psk }
+    fun configureAuth(cookie: String?, psk: String?) {
+        this.authCookie = cookie
+        this.psk = psk
+    }
+
+    /** Triggers the 4-digit PIN prompt on Sony Bravia TVs configured for Normal/PIN IP Control. */
+    suspend fun startPairing() = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("http://$host:$port/sony/accessControl")
+            .post(actRegisterBody().toRequestBody("application/json".toMediaType()))
+            .build()
+        runCatching { client.newCall(req).execute().close() }
+    }
+
+    /** Authenticates with either a 4-digit TV PIN (obtaining an `auth=...` cookie) or a Pre-Shared Key (PSK). */
+    suspend fun finishPairing(pinOrPsk: String): Pair<String?, String?> = withContext(Dispatchers.IO) {
+        val cleaned = pinOrPsk.trim()
+        if (cleaned.isEmpty()) throw Exception("Enter the 4-digit PIN or Pre-Shared Key")
+
+        // 1. Try PIN registration via HTTP Basic (username empty, password = PIN)
+        val basic = Base64.getEncoder().encodeToString(":$cleaned".toByteArray(Charsets.UTF_8))
+        val pinReq = Request.Builder()
+            .url("http://$host:$port/sony/accessControl")
+            .header("Authorization", "Basic $basic")
+            .post(actRegisterBody().toRequestBody("application/json".toMediaType()))
+            .build()
+        val pinHit = runCatching {
+            client.newCall(pinReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val setCookie = resp.headers("Set-Cookie")
+                    .firstOrNull { it.contains("auth=", ignoreCase = true) }
+                    ?.substringBefore(";")
+                    ?: "authorized"
+                setCookie
+            }
+        }.getOrNull()
+        if (pinHit != null) {
+            authCookie = pinHit
+            return@withContext pinHit to null
+        }
+
+        // 2. Fallback: verify Pre-Shared Key (PSK) via /sony/system getPowerStatus
+        val pskReq = Request.Builder()
+            .url("http://$host:$port/sony/system")
+            .header("X-Auth-PSK", cleaned)
+            .post("""{"method":"getPowerStatus","id":2,"params":[],"version":"1.0"}""".toRequestBody("application/json".toMediaType()))
+            .build()
+        val pskOk = runCatching {
+            client.newCall(pskReq).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+        if (pskOk) {
+            psk = cleaned
+            return@withContext null to cleaned
+        }
+        throw Exception("Sony Bravia rejected PIN / Pre-Shared Key")
+    }
 
     suspend fun sendCommand(command: String) = withContext(Dispatchers.IO) {
+        if (command == "turn_on") {
+            val req = Request.Builder()
+                .url("http://$host:$port/sony/system")
+                .post("""{"method":"setPowerStatus","id":55,"params":[{"status":true}],"version":"1.0"}""".toRequestBody("application/json".toMediaType()))
+                .apply { applyAuth(this) }
+                .build()
+            runCatching { client.newCall(req).execute().close() }
+            return@withContext
+        }
         val ircc = mapCommandToIrcc(command) ?: return@withContext
         val soap = buildIrccSoap(ircc)
         val reqBuilder = Request.Builder()
             .url("http://$host:$port/sony/IRCC")
             .header("SOAPACTION", "\"urn:schemas-sony-com:service:IRCC:1#X_SendIRCC\"")
             .post(soap.toRequestBody("text/xml; charset=utf-8".toMediaType()))
-        psk?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("X-Auth-PSK", it) }
+        applyAuth(reqBuilder)
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw Exception("Sony Bravia command failed (HTTP ${resp.code})")
         }
@@ -41,7 +107,7 @@ class SonyBraviaClient(val host: String, val port: Int = 80) {
             val req = Request.Builder()
                 .url("http://$host:$port/sony/appControl")
                 .post(body.toRequestBody("application/json".toMediaType()))
-                .apply { psk?.takeIf { it.isNotBlank() }?.let { header("X-Auth-PSK", it) } }
+                .apply { applyAuth(this) }
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
@@ -64,12 +130,20 @@ class SonyBraviaClient(val host: String, val port: Int = 80) {
         val req = Request.Builder()
             .url("http://$host:$port/sony/appControl")
             .post(body.toRequestBody("application/json".toMediaType()))
-            .apply { psk?.takeIf { it.isNotBlank() }?.let { header("X-Auth-PSK", it) } }
+            .apply { applyAuth(this) }
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw Exception("Sony Bravia launch failed (HTTP ${resp.code})")
         }
     }
+
+    private fun applyAuth(builder: Request.Builder) {
+        psk?.takeIf { it.isNotBlank() }?.let { builder.header("X-Auth-PSK", it) }
+        authCookie?.takeIf { it.contains("=") }?.let { builder.header("Cookie", it) }
+    }
+
+    private fun actRegisterBody(): String =
+        """{"method":"actRegister","id":8,"params":[{"clientid":"DansTVRemote:android","nickname":"Dan's TV Remote","level":"private"},[{"value":"yes","function":"WOL"}]],"version":"1.0"}"""
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
@@ -85,24 +159,43 @@ class SonyBraviaClient(val host: String, val port: Int = 80) {
             "select" -> "AAAAAQAAAAEAAABlAw=="
             "menu" -> "AAAAAgAAAJcAAAAjAw=="
             "home" -> "AAAAAQAAAAEAAABgAw=="
+            "home_hold", "settings_menu" -> "AAAAAgAAAJcAAAA2Aw=="
             "play_pause", "play" -> "AAAAAgAAAJcAAAAaAw=="
             "pause" -> "AAAAAgAAAJcAAAAZAw=="
+            "stop" -> "AAAAAgAAAJcAAAAYAw=="
             "skip_forward" -> "AAAAAgAAAJcAAAAcAw=="
             "skip_backward", "rewind" -> "AAAAAgAAAJcAAAAbAw=="
             "volume_up" -> "AAAAAQAAAAEAAAASAw=="
             "volume_down" -> "AAAAAQAAAAEAAAATAw=="
             "mute" -> "AAAAAQAAAAEAAAAUAw=="
-            "turn_on", "turn_off" -> "AAAAAQAAAAEAAAAVAw=="
+            "turn_off" -> "AAAAAQAAAAEAAAAvAw=="
+            "turn_on" -> "AAAAAQAAAAEAAAAuAw=="
             "input_source" -> "AAAAAQAAAAEAAAAlAw=="
             "channel_up" -> "AAAAAQAAAAEAAAAQAw=="
             "channel_down" -> "AAAAAQAAAAEAAAARAw=="
-            "guide" -> "AAAAAgAAAKQAAABbAw=="
+            "channel_prev" -> "AAAAAQAAAAEAAAA7Aw=="
+            "guide" -> "AAAAAQAAAAEAAAAOAw=="
             "info" -> "AAAAAQAAAAEAAAA6Aw=="
             "exit" -> "AAAAAQAAAAEAAABjAw=="
+            "captions" -> "AAAAAgAAAJcAAAAoAw=="
             "hdmi1" -> "AAAAAgAAABoAAABaAw=="
             "hdmi2" -> "AAAAAgAAABoAAABbAw=="
             "hdmi3" -> "AAAAAgAAABoAAABcAw=="
             "hdmi4" -> "AAAAAgAAABoAAABdAw=="
+            "color_red" -> "AAAAAgAAAJcAAAAlAw=="
+            "color_green" -> "AAAAAgAAAJcAAAAmAw=="
+            "color_yellow" -> "AAAAAgAAAJcAAAAnAw=="
+            "color_blue" -> "AAAAAgAAAJcAAAAkAw=="
+            "num_0" -> "AAAAAQAAAAEAAAAJAw=="
+            "num_1" -> "AAAAAQAAAAEAAAAAAw=="
+            "num_2" -> "AAAAAQAAAAEAAAABAw=="
+            "num_3" -> "AAAAAQAAAAEAAAACAw=="
+            "num_4" -> "AAAAAQAAAAEAAAADAw=="
+            "num_5" -> "AAAAAQAAAAEAAAAEAw=="
+            "num_6" -> "AAAAAQAAAAEAAAAFAw=="
+            "num_7" -> "AAAAAQAAAAEAAAAGAw=="
+            "num_8" -> "AAAAAQAAAAEAAAAHAw=="
+            "num_9" -> "AAAAAQAAAAEAAAAIAw=="
             else -> null
         }
 

@@ -72,10 +72,12 @@ fun PairingSheetContent(
         )
 
         if (target.requiresPinInput) {
-            val isTextEntry = target == PairingTarget.SONY_PSK
+            val isTextEntry = target == PairingTarget.SONY_PSK ||
+                target == PairingTarget.ANDROID_TV_PIN ||
+                target == PairingTarget.SHARP_LOGIN
             OutlinedTextField(
                 value = pin,
-                onValueChange = { if (it.length <= if (isTextEntry) 32 else 8) pin = it },
+                onValueChange = { if (it.length <= if (isTextEntry) 48 else 8) pin = it },
                 placeholder = { Text(target.pinPlaceholder) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
@@ -109,7 +111,11 @@ fun PairingSheetContent(
                 Text("Cancel")
             }
             if (target.requiresPinInput) {
-                val minLen = if (target == PairingTarget.SONY_PSK) 1 else 4
+                val minLen = when (target) {
+                    PairingTarget.SONY_PSK, PairingTarget.SHARP_LOGIN -> 1
+                    PairingTarget.ANDROID_TV_PIN -> 6
+                    else -> 4
+                }
                 Button(
                     onClick = { onSubmitPin(pin) },
                     enabled = pin.trim().length >= minLen && !isSubmitting,

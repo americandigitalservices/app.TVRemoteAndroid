@@ -1,7 +1,11 @@
 package com.americandigitalservices.danstvremote
 
-import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaDiscovery
+import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvIdentity
+import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvProto
+import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaClient
+import com.americandigitalservices.danstvremote.protocol.brands.MqttPacketCodec
 import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
+import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraCrypto
 import com.americandigitalservices.danstvremote.protocol.brands.PhilipsTvClient
 import com.americandigitalservices.danstvremote.protocol.brands.SharpAquosClient
 import com.americandigitalservices.danstvremote.protocol.brands.SonyBraviaClient
@@ -13,6 +17,7 @@ import com.americandigitalservices.danstvremote.protocol.common.AdbKeyPair
 import com.americandigitalservices.danstvremote.protocol.common.AdbPacket
 import com.americandigitalservices.danstvremote.protocol.common.WakeOnLan
 import com.americandigitalservices.danstvremote.protocol.firetv.FireTvClient
+import com.americandigitalservices.danstvremote.protocol.lg.LgNetCastClient
 import com.americandigitalservices.danstvremote.protocol.lg.LgTvClient
 import com.americandigitalservices.danstvremote.protocol.roku.RokuTvClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungEncryptedClient
@@ -279,12 +284,60 @@ class ProtocolClientsTest {
         assertEquals("POWR1   ", SharpAquosClient.mapCommand("turn_on"))
         assertEquals("IAVD2   ", SharpAquosClient.mapCommand("hdmi2"))
 
-        // Hisense VIDAA SSDP
+        // Hisense VIDAA SSDP & MQTT 3.1.1 packet codec
         val hisenseXml = "<root><device><manufacturer>Hisense</manufacturer><friendlyName>Family Room Hisense</friendlyName><modelName>U8K</modelName><UDN>uuid:hisense-01</UDN></device></root>"
-        val hisense = HisenseVidaaDiscovery.parseSsdpDescriptionXml(hisenseXml, "192.168.1.90")
+        val hisense = HisenseVidaaClient.parseSsdpDescriptionXml(hisenseXml, "192.168.1.90")
         assertNotNull(hisense)
         assertEquals("Family Room Hisense", hisense!!.name)
-        assertNull(HisenseVidaaDiscovery.parseSsdpDescriptionXml("<root><device><manufacturer>Other</manufacturer></device></root>", "192.168.1.91"))
+        assertNull(HisenseVidaaClient.parseSsdpDescriptionXml("<root><device><manufacturer>Other</manufacturer></device></root>", "192.168.1.91"))
+
+        val mqttPub = MqttPacketCodec.buildPublish("/remoteapp/tv/remote_service/c1/actions/sendkey", "KEY_UP")
+        assertEquals("/remoteapp/tv/remote_service/c1/actions/sendkey" to "KEY_UP", MqttPacketCodec.parsePublish(mqttPub))
+        assertEquals(0, MqttPacketCodec.parseConnAck(byteArrayOf(0x20, 0x02, 0x00, 0x00)))
+
+        // LG NetCast XML & key mapping
+        assertEquals(24, LgNetCastClient.mapCommandToKeyCode("volume_up"))
+        assertEquals("sess-42", LgNetCastClient.parseSessionId("<envelope><session>sess-42</session></envelope>"))
+        assertTrue(LgNetCastClient.buildKeyCommandXml(24, "sess-42").contains("<value>24</value>"))
+
+        // Philips JointSpace v6 HMAC-SHA1 signature & HTTP Digest auth header
+        assertNotNull(PhilipsTvClient.computePairingSignature(123456789L, "4321"))
+        val digestHeader = PhilipsTvClient.buildDigestAuthorizationHeader(
+            wwwAuthenticate = """Digest realm="JointSpace", nonce="abcdef123456", qop="auth"""",
+            username = "u1",
+            password = "p1",
+            method = "POST",
+            uri = "/6/input/key",
+            cnonce = "0011223344556677",
+        )
+        assertNotNull(digestHeader)
+        assertTrue(digestHeader!!.startsWith("Digest "))
+        assertTrue(digestHeader.contains("""username="u1""""))
+
+        // Panasonic VIERA 2018+ AES-128-CBC / HMAC-SHA256 round-trip
+        val iv = ByteArray(16) { (it + 3).toByte() }
+        val pKeys = PanasonicVieraCrypto.deriveSessionKeys(iv)!!
+        val pEnc = PanasonicVieraCrypto.encryptPayload("<X_PinCode>1234</X_PinCode>", pKeys)!!
+        assertEquals("<X_PinCode>1234</X_PinCode>", PanasonicVieraCrypto.decryptPayload(pEnc, pKeys))
+
+        // Sharp Aquos credential parsing
+        assertEquals("admin" to "secret", SharpAquosClient.parseCredentialInput("admin:secret"))
+
+        // Android TV Remote v2 X.509 identity + pairing secret + protobuf framing
+        val atvId = AndroidTvIdentity.loadOrCreate(tempFolder.newFolder("atvcert"))
+        assertEquals("CN=DansTVRemote", atvId.certificate.subjectX500Principal.name)
+        val nonce = byteArrayOf(0x12, 0x34)
+        val md = MessageDigest.getInstance("SHA-256").apply {
+            update(atvId.modulusBytes); update(atvId.exponentBytes)
+            update(atvId.modulusBytes); update(atvId.exponentBytes)
+            update(nonce)
+        }.digest()
+        val pinHex = "%02X%02X%02X".format(md[0].toInt() and 0xFF, 0x12, 0x34)
+        val computedSecret = AndroidTvIdentity.computePairingSecret(
+            atvId.modulusBytes, atvId.exponentBytes, atvId.modulusBytes, atvId.exponentBytes, pinHex
+        )
+        assertTrue(md.contentEquals(computedSecret))
+        assertTrue(AndroidTvProto.frame(AndroidTvProto.remoteKeyInject(24)).size > 4)
 
         // App icon repository helpers
         val itunesSample = """{"resultCount":1,"results":[{"artworkUrl100":"https://example.com/100.jpg","artworkUrl512":"https://example.com/512.jpg"}]}"""
