@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
@@ -765,57 +767,108 @@ private fun RemoteTabBody(
             }
         }
 
-        // 2x3 Button matrix
+        // Siri Remote 2-Column Button Matrix (matching macOS & iOS layout)
+        val pillHeight = 56.dp
+        val vGap = 10.dp
+        val hGap = 12.dp
+        val rockerHeight = pillHeight * 2 + vGap
+
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(vGap),
         ) {
+            // Row 1: Back (<) | TV / Home (hold = Control Center / Roku *)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(hGap),
             ) {
-                RemoteActionTile(
+                SiriPillButton(
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    label = "Back",
+                    contentDescription = "Back",
+                    height = pillHeight,
                     modifier = Modifier.weight(1f),
                     onClick = { onCommand("menu") },
                 )
-                RemoteActionTile(
-                    icon = Icons.Default.Home,
-                    label = if (state.connectedDevice?.platform == TVPlatform.ROKU) "Home / *" else "Home",
+                SiriPillButton(
+                    icon = Icons.Default.Tv,
+                    contentDescription = if (state.connectedDevice?.platform == TVPlatform.ROKU) "Home (hold = *)" else "Home (hold = Control Center)",
+                    height = pillHeight,
                     modifier = Modifier.weight(1f),
                     onClick = { onCommand("home") },
                     onLongClick = { onCommand("home_hold") },
                 )
-                RemoteActionTile(
-                    icon = if (state.nowPlaying?.deviceState == "Playing") Icons.Default.Pause else Icons.Default.PlayArrow,
-                    label = "Play",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onCommand("play_pause") },
-                )
             }
+
+            // Rows 2 & 3: [ Play/Pause over Mute ] | [ Vertical Volume Rocker (+/-) ]
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(hGap),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                RemoteActionTile(
-                    icon = Icons.AutoMirrored.Filled.VolumeOff,
-                    label = "Mute",
+                Column(
                     modifier = Modifier.weight(1f),
-                    onClick = { onCommand("mute") },
-                )
-                RemoteActionTile(
-                    icon = Icons.Default.Remove,
-                    label = "Vol −",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onCommand("volume_down") },
-                )
-                RemoteActionTile(
-                    icon = Icons.Default.Add,
-                    label = "Vol +",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onCommand("volume_up") },
-                )
+                    verticalArrangement = Arrangement.spacedBy(vGap),
+                ) {
+                    SiriPillButton(
+                        icon = if (state.nowPlaying?.deviceState == "Playing") Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play / Pause",
+                        height = pillHeight,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onCommand("play_pause") },
+                    )
+                    SiriPillButton(
+                        icon = Icons.AutoMirrored.Filled.VolumeOff,
+                        contentDescription = "Mute",
+                        height = pillHeight,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onCommand("mute") },
+                    )
+                }
+
+                // Vertical Volume Rocker (+ over -)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(rockerHeight)
+                        .clip(RoundedCornerShape(pillHeight / 2))
+                        .background(RemoteSurfaceElevated)
+                        .border(1.dp, RemoteBorder, RoundedCornerShape(pillHeight / 2)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clickable { onCommand("volume_up") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Volume Up",
+                            tint = RemoteTextPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.width(44.dp),
+                        thickness = 1.dp,
+                        color = RemoteBorder,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clickable { onCommand("volume_down") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Remove,
+                            contentDescription = "Volume Down",
+                            tint = RemoteTextPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -881,30 +934,61 @@ private fun RemoteTabBody(
             }
         }
 
-        // Utility row
+        // Utility row: Skip Back | Live Keyboard | Skip Forward (matching macOS & iOS capsule row)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            RemoteActionTile(
-                icon = Icons.Default.FastRewind,
-                label = "−15s",
-                modifier = Modifier.weight(1f),
-                onClick = { onCommand("skip_backward") },
-            )
-            RemoteActionTile(
-                icon = Icons.Default.Keyboard,
-                label = "Keyboard",
-                modifier = Modifier.weight(1f),
-                highlighted = showKeyboardBar,
-                onClick = onToggleKeyboard,
-            )
-            RemoteActionTile(
-                icon = Icons.Default.FastForward,
-                label = "+15s",
-                modifier = Modifier.weight(1f),
-                onClick = { onCommand("skip_forward") },
-            )
+            Box(
+                modifier = Modifier
+                    .width(68.dp)
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(RemoteSurfaceElevated)
+                    .border(1.dp, RemoteBorder, CircleShape)
+                    .clickable { onCommand("skip_backward") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Replay10, contentDescription = "Skip Back", tint = RemoteTextPrimary, modifier = Modifier.size(20.dp))
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(if (showKeyboardBar) RemoteAccentCyan.copy(alpha = 0.28f) else RemoteSurfaceElevated)
+                    .border(
+                        1.dp,
+                        if (showKeyboardBar) RemoteAccentCyan.copy(alpha = 0.80f) else RemoteBorder,
+                        CircleShape,
+                    )
+                    .clickable(onClick = onToggleKeyboard),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Keyboard, contentDescription = null, tint = RemoteTextPrimary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Keyboard", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = RemoteTextPrimary)
+                if (state.appleTvKeyboardFocused) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(RemoteAccentGreen))
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(68.dp)
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(RemoteSurfaceElevated)
+                    .border(1.dp, RemoteBorder, CircleShape)
+                    .clickable { onCommand("skip_forward") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Forward10, contentDescription = "Skip Forward", tint = RemoteTextPrimary, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
@@ -1305,31 +1389,24 @@ private fun appFallbackVisual(appId: String): Pair<List<Color>, ImageVector> = w
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RemoteActionTile(
+private fun SiriPillButton(
     icon: ImageVector,
-    label: String,
+    contentDescription: String,
+    height: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
-    highlighted: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
-    Column(
+    Box(
         modifier = modifier
-            .height(58.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (highlighted) RemoteAccentCyan.copy(alpha = 0.28f) else RemoteSurfaceElevated)
-            .border(
-                1.dp,
-                if (highlighted) RemoteAccentCyan.copy(alpha = 0.80f) else RemoteBorder,
-                RoundedCornerShape(14.dp),
-            )
+            .height(height)
+            .clip(CircleShape)
+            .background(RemoteSurfaceElevated)
+            .border(1.dp, RemoteBorder, CircleShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = RemoteTextPrimary, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.height(3.dp))
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = RemoteTextSecondary)
+        Icon(icon, contentDescription = contentDescription, tint = RemoteTextPrimary, modifier = Modifier.size(21.dp))
     }
 }
 
