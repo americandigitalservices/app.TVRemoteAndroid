@@ -1,14 +1,14 @@
 APP_NAME := DansTVRemote
 PACKAGE_ID := com.americandigitalservices.danstvremote
 DEBUG_PACKAGE_ID := $(PACKAGE_ID).debug
-VERSION ?= 0.1.0
+VERSION ?= 1.0.0
 JAVA_HOME ?= /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
 export JAVA_HOME
 
 GRADLE := ./gradlew -PVERSION_NAME=$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint deploy release-apk release-aab release publish clean
+.PHONY: help build test lint deploy deploy-release release-apk release-aab release publish clean
 
 ## Show available make commands
 help:
@@ -43,6 +43,11 @@ lint:
 deploy: build
 	adb install -r app/build/outputs/apk/debug/app-debug.apk
 	adb shell am start -n $(DEBUG_PACKAGE_ID)/$(PACKAGE_ID).MainActivity
+
+## Build signed release APK and install/launch on connected Android device via adb
+deploy-release: release-apk
+	adb install -r "dist/$(APP_NAME)-$(VERSION).apk"
+	adb shell am start -n $(PACKAGE_ID)/$(PACKAGE_ID).MainActivity
 
 ## Build release APK into dist/
 release-apk:
