@@ -1,0 +1,22 @@
+Turn your Android phone or tablet into a fast, native universal remote for virtually every smart TV on your home Wi-Fi — with zero ads, zero accounts, zero tracking, and zero Google Play Services dependencies.
+
+13 Smart TV Ecosystems Supported Locally:
+• Apple TV (tvOS 15+) — 1-PIN Companion Link & AirPlay MRP pairing, live Now Playing artwork & scrub bar, continuous touch-glide pad, live RTI keyboard, installed apps, and Screensaver
+• Samsung Smart TV — Tizen (2016+), H/J Encrypted PIN (2014–2015), and Legacy (2011–2013) with Wake-on-LAN
+• LG Smart TV — webOS (2014+) with live app icons & NetCast (2012–2014) with Wake-on-LAN
+• Roku & Roku TVs — ECP-2 WebSocket + HTTP, live app icons, * Options, Instant Replay, Search, and Sleep Timer
+• Amazon Fire TV — Native Lightning HTTPS 4-digit PIN pairing, DIAL wake, live apps, and optional ADB mode (Sticks, Cubes, Insignia, Toshiba, Omni)
+• Google TV / Android TV — Native Remote Protocol v2 mTLS/PIN pairing (no developer options needed) plus optional ADB mode
+• Vizio SmartCast, Sony Bravia (PIN & PSK), Hisense VIDAA OS (MQTTS), Philips JointSpace (v1 & v6 Digest), Panasonic VIERA (classic & encrypted), Vestel Smart Center, and Sharp Aquos
+
+Designed for Phones & Tablets:
+• Ergonomic Siri-inspired remote layout with vertical + / − volume rocker
+• Single-finger clickpad with tap navigation, hold-to-repeat, and continuous glide (Slow / Medium / Fast sensitivity)
+• Extended TV Controls: HDMI 1–4, Source, Channels, Guide, Settings, CC, Search, Tools, Info / * Options, Aspect Ratio, Sleep Timer, Playback Transport, Color Keys, and 0–9 Number Pad
+• Installed Apps grid with TV-fetched icons, live search, and long-press drag-to-reorder
+• Adaptive 3-column landscape tablet dashboard and 2-column portrait tablet layout
+• Hardware volume button control, Bluetooth/USB keyboard routing, and Android Quick Settings Tile
+• Collapsible multi-network IP-block device groups, custom TV & group names, and Offline Demo TV Mode
+
+100% Local & Private:
+All discovery and remote control traffic stays strictly on your local Wi-Fi network. No accounts, no cloud relay, no analytics, and no ads.

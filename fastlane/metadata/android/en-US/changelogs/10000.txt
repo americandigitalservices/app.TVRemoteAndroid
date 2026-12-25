@@ -1,0 +1,5 @@
+Initial v1.0.0 release of Dan's TV Remote for Android:
+• Full local Wi-Fi control for 13 smart TV ecosystems (Apple TV, Samsung, LG, Roku, Fire TV, Google/Android TV, Vizio, Sony, Hisense, Philips, Panasonic, Vestel, Sharp)
+• Ergonomic clickpad with continuous touch-glide, Siri-style button layout, Extended TV Controls, Live Keyboard, and TV-fetched App Icons with drag-to-reorder
+• Adaptive 3-column landscape & 2-column portrait tablet layouts, hardware volume/keyboard key routing, Quick Settings Tile, and in-app GitHub Releases update checker
+• 100% local, zero Google Play Services, zero ads, zero tracking
