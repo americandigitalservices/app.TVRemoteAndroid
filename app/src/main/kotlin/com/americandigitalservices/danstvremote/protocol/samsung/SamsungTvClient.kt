@@ -88,6 +88,52 @@ class SamsungTvClient(
             withTimeout(timeoutMs) { connectedDeferred.await() }
         } catch (t: Throwable) {
             disconnect()
+            val msg = t.message.orEmpty()
+            val isExplicitAuthError = msg.contains("Denied", ignoreCase = true) || msg.contains("Timed out", ignoreCase = true)
+            if (port == 8002 && !isExplicitAuthError) {
+                // Fallback to unencrypted ws://:8001 for older Tizen TVs that reject TLS on 8002
+                return connectOnPort(8001, token, timeoutMs)
+            }
+            throw t
+        }
+    }
+
+    private suspend fun connectOnPort(targetPort: Int, token: String?, timeoutMs: Long): String {
+        val scheme = if (targetPort == 8002) "wss" else "ws"
+        val appNameB64 = Base64.getEncoder().encodeToString("Dan's TV Remote".toByteArray(Charsets.UTF_8))
+        val tokQuery = if (!token.isNullOrBlank()) "&token=$token" else ""
+        val url = "$scheme://$host:$targetPort/api/v2/channels/samsung.remote.control?name=$appNameB64$tokQuery"
+        val connectedDeferred = CompletableDeferred<String>()
+        val listener = object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+                when (obj["event"]?.jsonPrimitive?.contentOrNull) {
+                    "ms.channel.connect" -> {
+                        val newToken = obj["data"]?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
+                        isConnected = true
+                        connectedDeferred.complete(newToken ?: token ?: "approved")
+                    }
+                    "ms.channel.unauthorized" -> {
+                        connectedDeferred.completeExceptionally(Exception("Denied on Samsung TV — select Allow on the TV prompt."))
+                    }
+                    "ms.channel.timeOut" -> {
+                        connectedDeferred.completeExceptionally(Exception("Timed out waiting for Allow on Samsung TV."))
+                    }
+                }
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                isConnected = false
+                connectedDeferred.completeExceptionally(t)
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                isConnected = false
+            }
+        }
+        ws = wsClient.newWebSocket(Request.Builder().url(url).build(), listener)
+        return try {
+            withTimeout(timeoutMs) { connectedDeferred.await() }
+        } catch (t: Throwable) {
+            disconnect()
             throw t
         }
     }
@@ -223,11 +269,24 @@ class SamsungTvClient(
                 runCatching {
                     val client = OkHttpLanClient.probeClient(timeoutMs)
                     val req = Request.Builder().url("http://$host:$port/api/v2/").get().build()
-                    client.newCall(req).execute().use { resp ->
+                    val parsed = client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
                         val body = resp.body?.string() ?: return@use null
                         parseDeviceInfoJson(body)
+                    } ?: return@withContext null
+
+                    if (!parsed.isLegacyEncrypted && !parsed.tokenAuthSupport && !parsed.os.contains("Tizen", ignoreCase = true)) {
+                        val sioReq = Request.Builder().url("http://$host:8000/socket.io/1/?t=${System.currentTimeMillis()}").get().build()
+                        val hasSio = runCatching {
+                            client.newCall(sioReq).execute().use { r ->
+                                r.isSuccessful && (r.body?.string()?.contains(":") == true)
+                            }
+                        }.getOrDefault(false)
+                        if (hasSio) {
+                            return@withContext parsed.copy(os = "Orsay (SmartView)", isLegacyEncrypted = true)
+                        }
                     }
+                    parsed
                 }.getOrNull()
             }
 

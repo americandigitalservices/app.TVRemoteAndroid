@@ -1,5 +1,6 @@
 package com.americandigitalservices.danstvremote.protocol.common
 
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -9,6 +10,7 @@ object OkHttpLanClient {
         OkHttpClient.Builder()
             .sslSocketFactory(sslFactory, trustManager)
             .hostnameVerifier(LocalLanTrustManager.lanHostnameVerifier)
+            .connectionSpecs(listOf(ConnectionSpec.COMPATIBLE_TLS, ConnectionSpec.CLEARTEXT))
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .writeTimeout(4, TimeUnit.SECONDS)
@@ -26,10 +28,10 @@ object OkHttpLanClient {
         .build()
 
     fun webSocketClient(connectTimeoutMs: Long = 5_000): OkHttpClient = sharedBase.newBuilder()
+        .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
         .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // Unlimited read lifetime for persistent WebSockets
         .writeTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
-        .pingInterval(25, TimeUnit.SECONDS)
         .build()
 
     fun probeClient(timeoutMs: Long = 1_500): OkHttpClient = sharedBase.newBuilder()
