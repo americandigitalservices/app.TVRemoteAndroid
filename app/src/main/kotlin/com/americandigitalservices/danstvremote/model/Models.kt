@@ -1,5 +1,6 @@
 package com.americandigitalservices.danstvremote.model
 
+import com.americandigitalservices.danstvremote.protocol.apple.HapCredentials
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -301,6 +302,7 @@ data class DeviceGroupMetadata(
 @Serializable
 data class StoredDeviceCredentials(
     val platform: TVPlatform? = null,
+    val companion: HapCredentials? = null,
     val samsungToken: String? = null,
     val samsungMac: String? = null,
     val fireTVClientToken: String? = null,
