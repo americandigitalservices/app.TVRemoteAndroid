@@ -29,14 +29,39 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val state = viewModel.uiState.value
-        if (state.hardwareVolumeKeysEnabled && state.connectedDevice != null) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    viewModel.sendCommand("volume_up")
-                    return true
+        if (state.connectedDevice != null) {
+            if (state.hardwareVolumeKeysEnabled) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_VOLUME_UP -> {
+                        viewModel.sendCommand("volume_up")
+                        return true
+                    }
+                    KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                        viewModel.sendCommand("volume_down")
+                        return true
+                    }
+                    KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                        viewModel.sendCommand("mute")
+                        return true
+                    }
                 }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    viewModel.sendCommand("volume_down")
+            }
+            // Route hardware/Bluetooth keyboard media & navigation keys when no text field is active
+            if (state.pairingTarget == null) {
+                val mapped = when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> "up"
+                    KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+                    KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
+                    KeyEvent.KEYCODE_DPAD_CENTER -> "select"
+                    KeyEvent.KEYCODE_ESCAPE -> "menu"
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "play_pause"
+                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "skip_forward"
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND -> "skip_backward"
+                    else -> null
+                }
+                if (mapped != null) {
+                    viewModel.sendCommand(mapped)
                     return true
                 }
             }

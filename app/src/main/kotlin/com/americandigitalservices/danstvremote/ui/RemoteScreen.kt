@@ -1,8 +1,13 @@
 package com.americandigitalservices.danstvremote.ui
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -77,11 +82,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import java.io.File
+import java.util.Base64
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import com.americandigitalservices.danstvremote.model.NowPlayingInfo
 import com.americandigitalservices.danstvremote.model.TVApp
 import com.americandigitalservices.danstvremote.model.TVCapability
+import com.americandigitalservices.danstvremote.model.TVPlatform
 import com.americandigitalservices.danstvremote.state.RemoteUiState
 import com.americandigitalservices.danstvremote.state.RemoteViewModel
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentCyan
@@ -295,6 +304,11 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                     keyboardText = ""
                                 },
                                 onSeek = viewModel::seek,
+                                onSwipe = { dx, dy ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.sendTouchSwipe(dx, dy)
+                                },
+                                onEnableAppleTvNowPlaying = viewModel::startAppleTvAirPlayPairing,
                                 onCommand = ::fire,
                             )
                         }
@@ -303,7 +317,10 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                 title = "TV Controls",
                                 modifier = Modifier.weight(0.95f).fillMaxHeight(),
                             ) {
-                                ExtendedTvControlsBody(onCommand = ::fire)
+                                ExtendedTvControlsBody(
+                                    isRoku = state.connectedDevice?.platform == TVPlatform.ROKU,
+                                    onCommand = ::fire,
+                                )
                             }
                         }
                         DashboardPaneCard(
@@ -319,6 +336,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     viewModel.launchApp(app)
                                 },
+                                onPinToTop = viewModel::pinAppToTop,
+                                onMoveApp = viewModel::moveApp,
                             )
                         }
                     }
@@ -344,6 +363,11 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                     keyboardText = ""
                                 },
                                 onSeek = viewModel::seek,
+                                onSwipe = { dx, dy ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.sendTouchSwipe(dx, dy)
+                                },
+                                onEnableAppleTvNowPlaying = viewModel::startAppleTvAirPlayPairing,
                                 onCommand = ::fire,
                             )
                         }
@@ -387,7 +411,10 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                 }
                                 Box(modifier = Modifier.weight(1f)) {
                                     if (hasExtras && rightTab == MainTab.TV_CONTROLS) {
-                                        ExtendedTvControlsBody(onCommand = ::fire)
+                                        ExtendedTvControlsBody(
+                                            isRoku = state.connectedDevice?.platform == TVPlatform.ROKU,
+                                            onCommand = ::fire,
+                                        )
                                     } else {
                                         AppsGridBody(
                                             apps = state.apps,
@@ -398,6 +425,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 viewModel.launchApp(app)
                                             },
+                                            onPinToTop = viewModel::pinAppToTop,
+                                            onMoveApp = viewModel::moveApp,
                                         )
                                     }
                                 }
@@ -453,9 +482,17 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                         keyboardText = ""
                                     },
                                     onSeek = viewModel::seek,
+                                    onSwipe = { dx, dy ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.sendTouchSwipe(dx, dy)
+                                    },
+                                    onEnableAppleTvNowPlaying = viewModel::startAppleTvAirPlayPairing,
                                     onCommand = ::fire,
                                 )
-                                MainTab.TV_CONTROLS -> ExtendedTvControlsBody(onCommand = ::fire)
+                                MainTab.TV_CONTROLS -> ExtendedTvControlsBody(
+                                    isRoku = state.connectedDevice?.platform == TVPlatform.ROKU,
+                                    onCommand = ::fire,
+                                )
                                 MainTab.APPS -> AppsGridBody(
                                     apps = state.apps,
                                     appIconPaths = state.appIconPaths,
@@ -466,6 +503,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                         viewModel.launchApp(app)
                                         selectedTab = MainTab.REMOTE
                                     },
+                                    onPinToTop = viewModel::pinAppToTop,
+                                    onMoveApp = viewModel::moveApp,
                                 )
                             }
                         }
@@ -553,6 +592,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RemoteTabBody(
     state: RemoteUiState,
@@ -562,6 +602,8 @@ private fun RemoteTabBody(
     onToggleKeyboard: () -> Unit,
     onSendText: () -> Unit,
     onSeek: (Int) -> Unit,
+    onSwipe: (Float, Float) -> Unit,
+    onEnableAppleTvNowPlaying: () -> Unit,
     onCommand: (String) -> Unit,
 ) {
     Column(
@@ -571,9 +613,18 @@ private fun RemoteTabBody(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        NowPlayingCard(nowPlaying = state.nowPlaying, onSeek = onSeek)
+        val needsAirPlayPair = !state.isDemoMode &&
+            state.connectedDevice?.platform == TVPlatform.APPLE_TV &&
+            state.connectedDevice.airplayPaired != true
+        NowPlayingCard(
+            nowPlaying = state.nowPlaying,
+            appIconPaths = state.appIconPaths,
+            showEnableNowPlaying = needsAirPlayPair,
+            onEnableNowPlaying = onEnableAppleTvNowPlaying,
+            onSeek = onSeek,
+        )
 
-        // Siri-style circular clickpad
+        // Siri-style circular clickpad with touch-hold-swipe navigation
         Box(
             modifier = Modifier
                 .size(236.dp)
@@ -583,7 +634,24 @@ private fun RemoteTabBody(
                         listOf(Color(0xFF394052), Color(0xFF232836)),
                     )
                 )
-                .border(1.5.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                .pointerInput(Unit) {
+                    var dragX = 0f
+                    var dragY = 0f
+                    detectDragGestures(
+                        onDragStart = { dragX = 0f; dragY = 0f },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragX += dragAmount.x
+                            dragY += dragAmount.y
+                        },
+                        onDragEnd = {
+                            if (kotlin.math.hypot(dragX.toDouble(), dragY.toDouble()) >= 36.0) {
+                                onSwipe(dragX, dragY)
+                            }
+                        },
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             // Directional zones
@@ -663,9 +731,10 @@ private fun RemoteTabBody(
                 )
                 RemoteActionTile(
                     icon = Icons.Default.Home,
-                    label = "Home",
+                    label = if (state.connectedDevice?.platform == TVPlatform.ROKU) "Home / *" else "Home",
                     modifier = Modifier.weight(1f),
                     onClick = { onCommand("home") },
+                    onLongClick = { onCommand("home_hold") },
                 )
                 RemoteActionTile(
                     icon = if (state.nowPlaying?.deviceState == "Playing") Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -753,7 +822,23 @@ private fun RemoteTabBody(
 }
 
 @Composable
-private fun NowPlayingCard(nowPlaying: NowPlayingInfo?, onSeek: (Int) -> Unit) {
+private fun NowPlayingCard(
+    nowPlaying: NowPlayingInfo?,
+    appIconPaths: Map<String, String>,
+    showEnableNowPlaying: Boolean,
+    onEnableNowPlaying: () -> Unit,
+    onSeek: (Int) -> Unit,
+) {
+    val artBitmap = remember(nowPlaying?.artworkBase64) {
+        nowPlaying?.artworkBase64?.let { b64 ->
+            runCatching {
+                val bytes = Base64.getDecoder().decode(b64)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val appIconFile = nowPlaying?.appId?.let { appIconPaths[it] }?.let { File(it) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -769,12 +854,26 @@ private fun NowPlayingCard(nowPlaying: NowPlayingInfo?, onSeek: (Int) -> Unit) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(RemoteSurfaceElevated),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Default.Tv, contentDescription = null, tint = RemoteAccentCyan)
+                when {
+                    artBitmap != null -> Image(
+                        bitmap = artBitmap,
+                        contentDescription = nowPlaying?.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    appIconFile != null -> AsyncImage(
+                        model = appIconFile,
+                        contentDescription = nowPlaying?.appName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    else -> Icon(Icons.Default.Tv, contentDescription = null, tint = RemoteAccentCyan)
+                }
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -782,6 +881,7 @@ private fun NowPlayingCard(nowPlaying: NowPlayingInfo?, onSeek: (Int) -> Unit) {
                     text = nowPlaying?.title ?: "Nothing Playing",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
+                    color = RemoteTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -792,21 +892,36 @@ private fun NowPlayingCard(nowPlaying: NowPlayingInfo?, onSeek: (Int) -> Unit) {
                     maxLines = 1,
                 )
             }
-            val stateLabel = nowPlaying?.deviceState ?: "Idle"
-            val isPlaying = stateLabel == "Playing"
-            Text(
-                text = stateLabel,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isPlaying) RemoteAccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (isPlaying) RemoteAccentGreen.copy(alpha = 0.16f)
-                        else Color.White.copy(alpha = 0.08f),
-                    )
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+            if (showEnableNowPlaying) {
+                Text(
+                    text = "Enable Live",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RemoteAccentCyan,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(RemoteAccentCyan.copy(alpha = 0.18f))
+                        .border(1.dp, RemoteAccentCyan.copy(alpha = 0.5f), CircleShape)
+                        .clickable(onClick = onEnableNowPlaying)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+            } else {
+                val stateLabel = nowPlaying?.deviceState ?: "Idle"
+                val isPlaying = stateLabel == "Playing"
+                Text(
+                    text = stateLabel,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isPlaying) RemoteAccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (isPlaying) RemoteAccentGreen.copy(alpha = 0.16f)
+                            else Color.White.copy(alpha = 0.08f),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
         }
 
         val total = nowPlaying?.totalTime ?: 0
@@ -832,7 +947,7 @@ private fun NowPlayingCard(nowPlaying: NowPlayingInfo?, onSeek: (Int) -> Unit) {
 }
 
 @Composable
-private fun ExtendedTvControlsBody(onCommand: (String) -> Unit) {
+private fun ExtendedTvControlsBody(isRoku: Boolean, onCommand: (String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -849,7 +964,17 @@ private fun ExtendedTvControlsBody(onCommand: (String) -> Unit) {
             PillButton(label = "Source", modifier = Modifier.weight(1f), onClick = { onCommand("input_source") })
             PillButton(label = "CH −", modifier = Modifier.weight(1f), onClick = { onCommand("channel_down") })
             PillButton(label = "CH +", modifier = Modifier.weight(1f), onClick = { onCommand("channel_up") })
+            PillButton(label = "Prev CH", modifier = Modifier.weight(1f), onClick = { onCommand("channel_prev") })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(label = "Guide", modifier = Modifier.weight(1f), onClick = { onCommand("guide") })
+            PillButton(
+                label = if (isRoku) "* Options" else "Settings",
+                modifier = Modifier.weight(1f),
+                onClick = { onCommand(if (isRoku) "info" else "settings_menu") },
+            )
+            PillButton(label = "CC", modifier = Modifier.weight(1f), onClick = { onCommand("captions") })
+            PillButton(label = "Exit", modifier = Modifier.weight(1f), onClick = { onCommand("exit") })
         }
 
         Text("Color Keys", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -877,13 +1002,13 @@ private fun ExtendedTvControlsBody(onCommand: (String) -> Unit) {
             listOf("1", "2", "3"),
             listOf("4", "5", "6"),
             listOf("7", "8", "9"),
-            listOf("Info", "0", "Exit"),
+            listOf(if (isRoku) "*" else "Info", "0", "Exit"),
         )
         rows.forEach { row ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { label ->
                     val cmd = when (label) {
-                        "Info" -> "info"
+                        "Info", "*" -> "info"
                         "Exit" -> "exit"
                         else -> "num_$label"
                     }
@@ -894,6 +1019,7 @@ private fun ExtendedTvControlsBody(onCommand: (String) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppsGridBody(
     apps: List<TVApp>,
@@ -901,6 +1027,8 @@ private fun AppsGridBody(
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     onLaunch: (TVApp) -> Unit,
+    onPinToTop: (String) -> Unit,
+    onMoveApp: (String, Int) -> Unit,
 ) {
     val filtered = remember(apps, searchQuery) {
         if (searchQuery.isBlank()) apps
@@ -914,7 +1042,7 @@ private fun AppsGridBody(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
-            placeholder = { Text("Search apps...", fontSize = 13.sp) },
+            placeholder = { Text("Search apps... (long-press to reorder)", fontSize = 13.sp) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -933,59 +1061,94 @@ private fun AppsGridBody(
                 items(filtered, key = { it.id }) { app ->
                     val localIconPath = appIconPaths[app.id]
                     val (badgeColors, fallbackIcon) = appFallbackVisual(app.id)
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(RemoteSurfaceElevated)
-                            .border(1.dp, RemoteBorder, RoundedCornerShape(14.dp))
-                            .clickable { onLaunch(app) }
-                            .padding(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
+                    var showOrderMenu by remember(app.id) { mutableStateOf(false) }
+
+                    Box {
+                        Column(
                             modifier = Modifier
-                                .size(54.dp)
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(Brush.linearGradient(badgeColors)),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(RemoteSurfaceElevated)
+                                .border(1.dp, RemoteBorder, RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = { onLaunch(app) },
+                                    onLongClick = { showOrderMenu = true },
+                                )
+                                .padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            when {
-                                localIconPath != null -> {
-                                    AsyncImage(
-                                        model = File(localIconPath),
-                                        contentDescription = app.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                                !app.iconUrl.isNullOrBlank() -> {
-                                    AsyncImage(
-                                        model = app.iconUrl,
-                                        contentDescription = app.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                                else -> {
-                                    Icon(
-                                        fallbackIcon,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp),
-                                    )
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(Brush.linearGradient(badgeColors)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when {
+                                    localIconPath != null -> {
+                                        AsyncImage(
+                                            model = File(localIconPath),
+                                            contentDescription = app.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    !app.iconUrl.isNullOrBlank() -> {
+                                        AsyncImage(
+                                            model = app.iconUrl,
+                                            contentDescription = app.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            fallbackIcon,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
                                 }
                             }
+                            Text(
+                                text = app.name,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = RemoteTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        Text(
-                            text = app.name,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = RemoteTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+
+                        DropdownMenu(
+                            expanded = showOrderMenu,
+                            onDismissRequest = { showOrderMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Move to Top") },
+                                onClick = {
+                                    showOrderMenu = false
+                                    onPinToTop(app.id)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move Earlier") },
+                                onClick = {
+                                    showOrderMenu = false
+                                    onMoveApp(app.id, -1)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move Later") },
+                                onClick = {
+                                    showOrderMenu = false
+                                    onMoveApp(app.id, +1)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1002,6 +1165,7 @@ private fun appFallbackVisual(appId: String): Pair<List<Color>, ImageVector> = w
     else -> listOf(Color(0xFF1E3A5F), Color(0xFF172554)) to Icons.Default.Apps
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RemoteActionTile(
     icon: ImageVector,
@@ -1009,6 +1173,7 @@ private fun RemoteActionTile(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -1020,7 +1185,7 @@ private fun RemoteActionTile(
                 if (highlighted) RemoteAccentCyan.copy(alpha = 0.80f) else RemoteBorder,
                 RoundedCornerShape(14.dp),
             )
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
