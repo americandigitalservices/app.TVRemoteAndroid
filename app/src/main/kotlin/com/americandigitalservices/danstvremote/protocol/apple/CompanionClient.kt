@@ -4,6 +4,7 @@ import com.americandigitalservices.danstvremote.model.TVApp
 import com.americandigitalservices.danstvremote.protocol.common.OkHttpLanClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungSmartCrypto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -14,6 +15,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 data class AppleTvDeviceInfo(
     val deviceId: String,
@@ -25,21 +27,23 @@ data class AppleTvDeviceInfo(
 /**
  * Pure-Kotlin Apple TV Companion Link client (`:49153`):
  * - AirPlay `/info` `bplist00` probe (filtering out Macs, iPhones, iPads & HomePods)
- * - HAP Pair-Setup (SRP-6a M1→M6, 4-digit PIN)
- * - HAP Pair-Verify (X25519 + Ed25519 M1→M4 + ChaCha20-Poly1305 session)
- * - OPACK HID remote commands, app list & app launching.
+ * - HAP Pair-Setup (SRP-6a M1→M6, 4-digit PIN, persistent Ed25519 identity)
+ * - HAP Pair-Verify (X25519 + Ed25519 M1→M4 with `_auTy = 4`)
+ * - Companion whole-frame ChaCha20-Poly1305 (raw 12-byte LE counter nonce, 4-byte header AAD)
+ * - OPACK session setup (`_systemInfo`, `_touchStart`, `_sessionStart`, `TVRCSessionStart`),
+ *   HID remote commands, app list (`FetchLaunchableApplicationsEvent`), and app launch (`_launchApp`).
  */
 class CompanionClient(
     val host: String,
     val port: Int = 49153,
 ) {
     private val mutex = Mutex()
-    private val session = HapSession(padded8ByteNonce = true)
-    private val xidGen = AtomicInteger(1)
+    private val xidGen = AtomicInteger(Random.nextInt(1, 50_000))
 
     private var socket: Socket? = null
     private var input: BufferedInputStream? = null
     private var output: OutputStream? = null
+    private var cipher: CompanionFrameCipher? = null
 
     // In-progress pair-setup state
     private var pairingSalt: ByteArray? = null
@@ -58,29 +62,22 @@ class CompanionClient(
                 listOf(
                     TlvTag.METHOD to byteArrayOf(0x00),
                     TlvTag.SEQ_NO to byteArrayOf(0x01),
-                    TlvTag.FLAGS to byteArrayOf(0x10, 0x00, 0x00, 0x00),
                 )
             )
             val m1Body = Opack.pack(
                 OpackValue.Dict(
-                    mapOf(
+                    linkedMapOf(
                         "_pd" to OpackValue.Bytes(tlvM1),
                         "_pwTy" to OpackValue.IntVal(1),
+                        "_x" to OpackValue.IntVal(xidGen.getAndIncrement().toLong()),
                     )
                 )
             )
             sendFrameLocked(FRAME_PS_START, m1Body)
-            val (_, respBody) = readFrameLocked()
-            val respDict = (Opack.unpack(respBody) as? OpackValue.Dict)?.entries
-                ?: throw Exception("Invalid Apple TV M2 response")
-            val pd = (respDict["_pd"] as? OpackValue.Bytes)?.value
-                ?: throw Exception("Apple TV did not return pairing challenge")
-            val tlv = Tlv8.read(pd)
-            tlv[TlvTag.ERROR.byte]?.firstOrNull()?.let { err ->
-                throw Exception("Apple TV pairing error ($err)")
-            }
-            pairingSalt = tlv[TlvTag.SALT.byte] ?: throw Exception("Missing SRP salt")
-            pairingServerPubKey = tlv[TlvTag.PUBLIC_KEY.byte] ?: throw Exception("Missing SRP server key")
+            val respDict = readExpectedAuthDictLocked(FRAME_PS_NEXT)
+            val tlv = extractPairingTlv(respDict)
+            pairingSalt = tlv[TlvTag.SALT.byte] ?: throw Exception("Missing SRP salt from Apple TV")
+            pairingServerPubKey = tlv[TlvTag.PUBLIC_KEY.byte] ?: throw Exception("Missing SRP server key from Apple TV")
         }
     }
 
@@ -89,7 +86,8 @@ class CompanionClient(
             val salt = pairingSalt ?: throw Exception("Pairing not started")
             val serverB = pairingServerPubKey ?: throw Exception("Pairing not started")
 
-            val srp = HapSrpClient(pin = pin.trim())
+            val (clientPriv, clientPub) = HapCrypto.generateEd25519KeyPair()
+            val srp = HapSrpClient(pin = pin.trim(), privateKeyBytes = clientPriv)
             val srpRes = srp.process(serverB, salt)
 
             // M3: client public key + proof
@@ -100,34 +98,51 @@ class CompanionClient(
                     TlvTag.PROOF to srpRes.clientProof,
                 )
             )
-            sendFrameLocked(FRAME_PS_NEXT, Opack.pack(OpackValue.Dict(mapOf("_pd" to OpackValue.Bytes(tlvM3)))))
-            val (_, m4Body) = readFrameLocked()
-            val m4Dict = (Opack.unpack(m4Body) as? OpackValue.Dict)?.entries
-                ?: throw Exception("Invalid Apple TV M4 response")
-            val m4Tlv = Tlv8.read((m4Dict["_pd"] as? OpackValue.Bytes)?.value ?: ByteArray(0))
-            m4Tlv[TlvTag.ERROR.byte]?.firstOrNull()?.let {
-                throw Exception("Incorrect Apple TV PIN (error $it)")
-            }
-            val serverProof = m4Tlv[TlvTag.PROOF.byte] ?: throw Exception("Missing server proof")
+            sendFrameLocked(
+                FRAME_PS_NEXT,
+                Opack.pack(
+                    OpackValue.Dict(
+                        linkedMapOf(
+                            "_pd" to OpackValue.Bytes(tlvM3),
+                            "_pwTy" to OpackValue.IntVal(1),
+                            "_x" to OpackValue.IntVal(xidGen.getAndIncrement().toLong()),
+                        )
+                    )
+                ),
+            )
+            val m4Dict = readExpectedAuthDictLocked(FRAME_PS_NEXT)
+            val m4Tlv = extractPairingTlv(m4Dict)
+            val serverProof = m4Tlv[TlvTag.PROOF.byte] ?: throw Exception("Missing server proof in M4")
             if (!srp.verifyServerProof(serverProof)) {
-                throw Exception("Apple TV SRP proof verification failed — check PIN")
+                throw Exception("Incorrect Apple TV PIN — check the 4 digits on your TV")
             }
 
             // M5: exchange Ed25519 long-term identity encrypted under Pair-Setup-Encrypt-Key
-            val (clientPriv, clientPub) = HapCrypto.generateEd25519KeyPair()
-            val clientId = UUID.randomUUID().toString()
+            val clientId = UUID.randomUUID().toString().lowercase()
             val clientIdBytes = clientId.toByteArray(Charsets.UTF_8)
 
-            val signKey = HapCrypto.hkdfSha512("Pair-Setup-Controller-Sign-Salt", "Pair-Setup-Controller-Sign-Info", srpRes.sessionKey, 32)
+            val signKey = HapCrypto.hkdfSha512(
+                "Pair-Setup-Controller-Sign-Salt",
+                "Pair-Setup-Controller-Sign-Info",
+                srpRes.sessionKey,
+                32,
+            )
+            val encKey = HapCrypto.hkdfSha512(
+                "Pair-Setup-Encrypt-Salt",
+                "Pair-Setup-Encrypt-Info",
+                srpRes.sessionKey,
+                32,
+            )
             val signature = HapCrypto.ed25519Sign(clientPriv, signKey + clientIdBytes + clientPub)
+            val nameOpack = Opack.pack(OpackValue.Dict(mapOf("name" to OpackValue.Str("Dan's TV Remote"))))
             val subTlv = Tlv8.write(
                 listOf(
                     TlvTag.IDENTIFIER to clientIdBytes,
                     TlvTag.PUBLIC_KEY to clientPub,
                     TlvTag.SIGNATURE to signature,
+                    TlvTag.NAME to nameOpack,
                 )
             )
-            val encKey = HapCrypto.hkdfSha512("Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info", srpRes.sessionKey, 32)
             val encryptedM5 = HapCrypto.chacha20Poly1305Encrypt(encKey, HapCrypto.hapNonce("PS-Msg05"), subTlv)
             val tlvM5 = Tlv8.write(
                 listOf(
@@ -135,17 +150,26 @@ class CompanionClient(
                     TlvTag.ENCRYPTED_DATA to encryptedM5,
                 )
             )
-            sendFrameLocked(FRAME_PS_NEXT, Opack.pack(OpackValue.Dict(mapOf("_pd" to OpackValue.Bytes(tlvM5)))))
+            sendFrameLocked(
+                FRAME_PS_NEXT,
+                Opack.pack(
+                    OpackValue.Dict(
+                        linkedMapOf(
+                            "_pd" to OpackValue.Bytes(tlvM5),
+                            "_pwTy" to OpackValue.IntVal(1),
+                            "_x" to OpackValue.IntVal(xidGen.getAndIncrement().toLong()),
+                        )
+                    )
+                ),
+            )
 
-            // M6: decrypt server identity
-            val (_, m6Body) = readFrameLocked()
-            val m6Dict = (Opack.unpack(m6Body) as? OpackValue.Dict)?.entries
-                ?: throw Exception("Invalid Apple TV M6 response")
-            val m6Tlv = Tlv8.read((m6Dict["_pd"] as? OpackValue.Bytes)?.value ?: ByteArray(0))
+            // M6: decrypt server long-term identity
+            val m6Dict = readExpectedAuthDictLocked(FRAME_PS_NEXT)
+            val m6Tlv = extractPairingTlv(m6Dict)
             val encM6 = m6Tlv[TlvTag.ENCRYPTED_DATA.byte] ?: throw Exception("Missing M6 encrypted payload")
             val decM6 = Tlv8.read(HapCrypto.chacha20Poly1305Decrypt(encKey, HapCrypto.hapNonce("PS-Msg06"), encM6))
-            val serverId = decM6[TlvTag.IDENTIFIER.byte] ?: throw Exception("Missing server ID")
-            val serverPub = decM6[TlvTag.PUBLIC_KEY.byte] ?: throw Exception("Missing server public key")
+            val serverId = decM6[TlvTag.IDENTIFIER.byte] ?: throw Exception("Missing server ID in M6")
+            val serverPub = decM6[TlvTag.PUBLIC_KEY.byte] ?: throw Exception("Missing server public key in M6")
 
             pairingSalt = null
             pairingServerPubKey = null
@@ -161,7 +185,7 @@ class CompanionClient(
         }
     }
 
-    // MARK: - Pair-Verify & Session Connect
+    // MARK: - Pair-Verify & Companion Session Setup
 
     suspend fun connect(creds: HapCredentials) = mutex.withLock {
         withContext(Dispatchers.IO) {
@@ -170,6 +194,7 @@ class CompanionClient(
                 ?: throw Exception("Corrupt Apple TV private key")
             val serverPub = SamsungSmartCrypto.hexToBytes(creds.serverPublicKeyHex)
                 ?: throw Exception("Corrupt Apple TV server key")
+            val expectedServerId = SamsungSmartCrypto.hexToBytes(creds.serverIdHex)
 
             val (ephPriv, ephPub) = HapCrypto.generateX25519KeyPair()
             val tlvM1 = Tlv8.write(
@@ -178,21 +203,38 @@ class CompanionClient(
                     TlvTag.PUBLIC_KEY to ephPub,
                 )
             )
-            sendFrameLocked(FRAME_PV_START, Opack.pack(OpackValue.Dict(mapOf("_pd" to OpackValue.Bytes(tlvM1)))))
-            val (_, m2Body) = readFrameLocked()
-            val m2Dict = (Opack.unpack(m2Body) as? OpackValue.Dict)?.entries
-                ?: throw Exception("Invalid Apple TV Pair-Verify M2")
-            val m2Tlv = Tlv8.read((m2Dict["_pd"] as? OpackValue.Bytes)?.value ?: ByteArray(0))
+            sendFrameLocked(
+                FRAME_PV_START,
+                Opack.pack(
+                    OpackValue.Dict(
+                        linkedMapOf(
+                            "_pd" to OpackValue.Bytes(tlvM1),
+                            "_auTy" to OpackValue.IntVal(4),
+                            "_x" to OpackValue.IntVal(xidGen.getAndIncrement().toLong()),
+                        )
+                    )
+                ),
+            )
+            val m2Dict = readExpectedAuthDictLocked(FRAME_PV_NEXT)
+            val m2Tlv = extractPairingTlv(m2Dict)
             val srvEphPub = m2Tlv[TlvTag.PUBLIC_KEY.byte] ?: throw Exception("Missing server ephemeral key")
             val encM2 = m2Tlv[TlvTag.ENCRYPTED_DATA.byte] ?: throw Exception("Missing M2 encrypted data")
 
             val sharedSecret = HapCrypto.x25519SharedSecret(ephPriv, srvEphPub)
-            val verifyEncKey = HapCrypto.hkdfSha512("Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info", sharedSecret, 32)
+            val verifyEncKey = HapCrypto.hkdfSha512(
+                "Pair-Verify-Encrypt-Salt",
+                "Pair-Verify-Encrypt-Info",
+                sharedSecret,
+                32,
+            )
             val decM2 = Tlv8.read(HapCrypto.chacha20Poly1305Decrypt(verifyEncKey, HapCrypto.hapNonce("PV-Msg02"), encM2))
             val srvId = decM2[TlvTag.IDENTIFIER.byte] ?: throw Exception("Missing server ID in M2")
             val srvSig = decM2[TlvTag.SIGNATURE.byte] ?: throw Exception("Missing server signature in M2")
+            if (expectedServerId != null && !srvId.contentEquals(expectedServerId)) {
+                throw Exception("Apple TV identity mismatch — re-pair required")
+            }
             if (!HapCrypto.ed25519Verify(serverPub, srvEphPub + srvId + ephPub, srvSig)) {
-                throw Exception("Apple TV identity verification failed")
+                throw Exception("Apple TV identity verification failed — re-pair required")
             }
 
             // M3
@@ -211,56 +253,97 @@ class CompanionClient(
                     TlvTag.ENCRYPTED_DATA to encM3,
                 )
             )
-            sendFrameLocked(FRAME_PV_NEXT, Opack.pack(OpackValue.Dict(mapOf("_pd" to OpackValue.Bytes(tlvM3)))))
-            val (_, m4Body) = readFrameLocked()
-            val m4Dict = (Opack.unpack(m4Body) as? OpackValue.Dict)?.entries
-                ?: throw Exception("Invalid Apple TV Pair-Verify M4")
-            val m4Tlv = Tlv8.read((m4Dict["_pd"] as? OpackValue.Bytes)?.value ?: ByteArray(0))
-            m4Tlv[TlvTag.ERROR.byte]?.firstOrNull()?.let {
-                throw Exception("Apple TV Pair-Verify rejected ($it) — try unpairing and pairing again")
-            }
-
-            // Enable encrypted Companion stream
-            val outKey = HapCrypto.hkdfSha512("", "ClientEncrypt-main", sharedSecret, 32)
-            val inKey = HapCrypto.hkdfSha512("", "ServerEncrypt-main", sharedSecret, 32)
-            session.enable(outputKey = outKey, inputKey = inKey)
-            isConnected = true
-
-            // Send _systemInfo hello
-            sendOpackRequestLocked(
-                "_systemInfo",
-                mapOf(
-                    "_bf" to OpackValue.IntVal(0),
-                    "_cf" to OpackValue.IntVal(512),
-                    "_name" to OpackValue.Str("Dan's TV Remote"),
-                    "_model" to OpackValue.Str("Android"),
+            sendFrameLocked(
+                FRAME_PV_NEXT,
+                Opack.pack(
+                    OpackValue.Dict(
+                        linkedMapOf(
+                            "_pd" to OpackValue.Bytes(tlvM3),
+                            "_x" to OpackValue.IntVal(xidGen.getAndIncrement().toLong()),
+                        )
+                    )
                 ),
             )
+            val m4Dict = readExpectedAuthDictLocked(FRAME_PV_NEXT)
+            extractPairingTlv(m4Dict)
+
+            // Enable Companion whole-frame encryption (raw 12-byte LE counter nonce + 4-byte header AAD)
+            val outKey = HapCrypto.hkdfSha512("", "ClientEncrypt-main", sharedSecret, 32)
+            val inKey = HapCrypto.hkdfSha512("", "ServerEncrypt-main", sharedSecret, 32)
+            cipher = CompanionFrameCipher(outKey = outKey, inKey = inKey)
+            isConnected = true
+
+            // Companion session initialization matching tvOS Companion Link
+            val shortId = creds.clientId.replace("-", "").take(12).lowercase()
+            sendOpackRequestLocked(
+                "_systemInfo",
+                linkedMapOf(
+                    "_bf" to OpackValue.IntVal(0),
+                    "_cf" to OpackValue.IntVal(512),
+                    "_clFl" to OpackValue.IntVal(128),
+                    "_i" to OpackValue.Str(shortId),
+                    "_idsID" to OpackValue.Str(creds.clientId),
+                    "_pubID" to OpackValue.Str("02:00:00:00:00:01"),
+                    "_sf" to OpackValue.IntVal(256),
+                    "_sv" to OpackValue.Str("170.18"),
+                    "model" to OpackValue.Str("Android"),
+                    "name" to OpackValue.Str("Dan's TV Remote"),
+                ),
+            )
+            runCatching {
+                sendOpackRequestLocked(
+                    "_touchStart",
+                    linkedMapOf(
+                        "_height" to OpackValue.DoubleVal(1000.0),
+                        "_tFl" to OpackValue.IntVal(0),
+                        "_width" to OpackValue.DoubleVal(1000.0),
+                    ),
+                )
+            }
+            runCatching {
+                val localSid = Random.nextLong(1L, 0x7FFF_FFFFL)
+                sendOpackRequestLocked(
+                    "_sessionStart",
+                    linkedMapOf(
+                        "_srvT" to OpackValue.Str("com.apple.tvremoteservices"),
+                        "_sid" to OpackValue.IntVal(localSid),
+                    ),
+                )
+            }
+            runCatching {
+                sendOpackRequestLocked(
+                    "TVRCSessionStart",
+                    linkedMapOf("ProtocolVersionKey" to OpackValue.Str("1.2")),
+                )
+            }
         }
     }
 
     suspend fun sendCommand(command: String) = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            val hidCode = mapCommandToHidCode(command) ?: return@withContext
-            sendHidButtonLocked(hidCode, state = 1)
-            sendHidButtonLocked(hidCode, state = 2)
+        val hidCode = mapCommandToHidCode(command) ?: return@withLock
+        if (hidCode == HID_SLEEP || hidCode == HID_WAKE) {
+            withContext(Dispatchers.IO) { sendHidButtonLocked(hidCode, state = 2) }
+            return@withLock
         }
+        withContext(Dispatchers.IO) { sendHidButtonLocked(hidCode, state = 1) }
+        delay(40)
+        withContext(Dispatchers.IO) { sendHidButtonLocked(hidCode, state = 2) }
     }
 
     suspend fun launchApp(bundleId: String) = mutex.withLock {
         withContext(Dispatchers.IO) {
-            sendOpackRequestLocked("_launchApplication", mapOf("_bundleID" to OpackValue.Str(bundleId)))
+            val key = if (bundleId.contains("://")) "_urlS" else "_bundleID"
+            sendOpackRequestLocked("_launchApp", mapOf(key to OpackValue.Str(bundleId)))
         }
     }
 
     suspend fun fetchApps(): List<TVApp> = mutex.withLock {
         withContext(Dispatchers.IO) {
             val resp = runCatching {
-                sendOpackRequestLocked("_fetchLaunchableApplications", emptyMap())
+                sendOpackRequestLocked("FetchLaunchableApplicationsEvent", emptyMap())
             }.getOrNull() ?: return@withContext emptyList()
             val c = (resp["_c"] as? OpackValue.Dict)?.entries ?: return@withContext emptyList()
-            val appsMap = (c["_la"] as? OpackValue.Dict)?.entries ?: return@withContext emptyList()
-            appsMap.mapNotNull { (bundleId, v) ->
+            c.mapNotNull { (bundleId, v) ->
                 val name = (v as? OpackValue.Str)?.value ?: return@mapNotNull null
                 TVApp(id = bundleId, name = name)
             }.sortedBy { it.name.lowercase() }
@@ -272,30 +355,20 @@ class CompanionClient(
     }
 
     private fun sendHidButtonLocked(hidCode: Int, state: Int) {
-        val xid = xidGen.getAndIncrement().toLong()
-        val payload = Opack.pack(
-            OpackValue.Dict(
-                mapOf(
-                    "_i" to OpackValue.Str("_hidC"),
-                    "_t" to OpackValue.IntVal(2),
-                    "_x" to OpackValue.IntVal(xid),
-                    "_c" to OpackValue.Dict(
-                        mapOf(
-                            "_hBtS" to OpackValue.IntVal(state.toLong()),
-                            "_hidC" to OpackValue.IntVal(hidCode.toLong()),
-                        )
-                    ),
-                )
-            )
+        sendOpackRequestLocked(
+            "_hidC",
+            linkedMapOf(
+                "_hBtS" to OpackValue.IntVal(state.toLong()),
+                "_hidC" to OpackValue.IntVal(hidCode.toLong()),
+            ),
         )
-        sendFrameLocked(FRAME_E_OPACK, payload)
     }
 
     private fun sendOpackRequestLocked(id: String, content: Map<String, OpackValue>): Map<String, OpackValue> {
         val xid = xidGen.getAndIncrement().toLong()
         val payload = Opack.pack(
             OpackValue.Dict(
-                mapOf(
+                linkedMapOf(
                     "_i" to OpackValue.Str(id),
                     "_t" to OpackValue.IntVal(2),
                     "_x" to OpackValue.IntVal(xid),
@@ -304,19 +377,50 @@ class CompanionClient(
             )
         )
         sendFrameLocked(FRAME_E_OPACK, payload)
-        repeat(6) {
-            val (_, body) = readFrameLocked()
-            val dict = (Opack.unpack(body) as? OpackValue.Dict)?.entries ?: return@repeat
-            if ((dict["_x"] as? OpackValue.IntVal)?.value == xid) return dict
+        repeat(12) {
+            val (type, body) = readFrameLocked()
+            if (type == FRAME_NOOP || body.isEmpty()) return@repeat
+            val dict = (runCatching { Opack.unpack(body) }.getOrNull() as? OpackValue.Dict)?.entries ?: return@repeat
+            if ((dict["_x"] as? OpackValue.IntVal)?.value == xid) {
+                (dict["_em"] as? OpackValue.Str)?.value?.let { errMsg ->
+                    throw Exception(errMsg)
+                }
+                return dict
+            }
         }
         return emptyMap()
+    }
+
+    private fun readExpectedAuthDictLocked(expectedType: Int): Map<String, OpackValue> {
+        repeat(8) {
+            val (type, body) = readFrameLocked()
+            if (type == FRAME_NOOP || body.isEmpty()) return@repeat
+            if (type == expectedType) {
+                return (Opack.unpack(body) as? OpackValue.Dict)?.entries
+                    ?: throw Exception("Invalid Apple TV auth response")
+            }
+        }
+        throw Exception("Timed out waiting for Apple TV auth frame")
+    }
+
+    private fun extractPairingTlv(dict: Map<String, OpackValue>): Map<Int, ByteArray> {
+        (dict["_em"] as? OpackValue.Str)?.value?.let { msg ->
+            throw Exception("Apple TV error: $msg")
+        }
+        val pd = (dict["_pd"] as? OpackValue.Bytes)?.value
+            ?: throw Exception("Missing pairing data from Apple TV")
+        val tlv = Tlv8.read(pd)
+        tlv[TlvTag.ERROR.byte]?.firstOrNull()?.let { err ->
+            throw Exception("Apple TV pairing error (${err.toInt() and 0xFF})")
+        }
+        return tlv
     }
 
     private fun openSocketLocked() {
         disconnectLocked()
         val sock = Socket()
         sock.connect(InetSocketAddress(host, port), 4_000)
-        sock.soTimeout = 6_000
+        sock.soTimeout = 8_000
         socket = sock
         input = BufferedInputStream(sock.getInputStream())
         output = sock.getOutputStream()
@@ -324,6 +428,7 @@ class CompanionClient(
 
     private fun disconnectLocked() {
         isConnected = false
+        cipher = null
         runCatching { socket?.close() }
         socket = null
         input = null
@@ -332,38 +437,40 @@ class CompanionClient(
 
     private fun sendFrameLocked(frameType: Int, body: ByteArray) {
         val out = output ?: throw Exception("Apple TV not connected")
-        val hdr = byteArrayOf(
+        val activeCipher = cipher
+        val wireLen = if (activeCipher != null && body.isNotEmpty()) body.size + 16 else body.size
+        val header = byteArrayOf(
             frameType.toByte(),
-            ((body.size ushr 16) and 0xFF).toByte(),
-            ((body.size ushr 8) and 0xFF).toByte(),
-            (body.size and 0xFF).toByte(),
+            ((wireLen ushr 16) and 0xFF).toByte(),
+            ((wireLen ushr 8) and 0xFF).toByte(),
+            (wireLen and 0xFF).toByte(),
         )
-        val wire = if (session.isEnabled && frameType == FRAME_E_OPACK) {
-            val encrypted = session.encrypt(body)
-            byteArrayOf(
-                frameType.toByte(),
-                ((encrypted.size ushr 16) and 0xFF).toByte(),
-                ((encrypted.size ushr 8) and 0xFF).toByte(),
-                (encrypted.size and 0xFF).toByte(),
-            ) + encrypted
+        val wirePayload = if (activeCipher != null && body.isNotEmpty()) {
+            activeCipher.encrypt(body, headerAad = header)
         } else {
-            hdr + body
+            body
         }
-        out.write(wire)
+        out.write(header)
+        if (wirePayload.isNotEmpty()) out.write(wirePayload)
         out.flush()
     }
 
     private fun readFrameLocked(): Pair<Int, ByteArray> {
         val inp = input ?: throw Exception("Apple TV not connected")
-        val hdr = ByteArray(4)
-        readExact(inp, hdr)
-        val type = hdr[0].toInt() and 0xFF
-        val len = ((hdr[1].toInt() and 0xFF) shl 16) or
-            ((hdr[2].toInt() and 0xFF) shl 8) or
-            (hdr[3].toInt() and 0xFF)
+        val header = ByteArray(4)
+        readExact(inp, header)
+        val type = header[0].toInt() and 0xFF
+        val len = ((header[1].toInt() and 0xFF) shl 16) or
+            ((header[2].toInt() and 0xFF) shl 8) or
+            (header[3].toInt() and 0xFF)
         val payload = ByteArray(len)
         if (len > 0) readExact(inp, payload)
-        val plain = if (session.isEnabled && type == FRAME_E_OPACK) session.decrypt(payload) else payload
+        val activeCipher = cipher
+        val plain = if (activeCipher != null && payload.isNotEmpty()) {
+            activeCipher.decrypt(payload, headerAad = header)
+        } else {
+            payload
+        }
         return type to plain
     }
 
@@ -377,11 +484,15 @@ class CompanionClient(
     }
 
     companion object {
+        private const val FRAME_NOOP = 0x01
         private const val FRAME_PS_START = 0x03
         private const val FRAME_PS_NEXT = 0x04
         private const val FRAME_PV_START = 0x05
         private const val FRAME_PV_NEXT = 0x06
         private const val FRAME_E_OPACK = 0x08
+
+        private const val HID_SLEEP = 12
+        private const val HID_WAKE = 13
 
         fun isExcludedNonAppleTvModel(model: String): Boolean {
             val lower = model.trim().lowercase()
@@ -403,7 +514,6 @@ class CompanionClient(
                     val model = dict["model"]?.toString().orEmpty()
                     if (isExcludedNonAppleTvModel(model)) return@withContext null
                     if (!model.startsWith("AppleTV", ignoreCase = true)) {
-                        // Verify Companion :49153 is genuinely open
                         val compOk = runCatching {
                             Socket().use { s -> s.connect(InetSocketAddress(host, 49153), 650); true }
                         }.getOrDefault(false)
@@ -437,9 +547,12 @@ class CompanionClient(
             "home", "exit" -> 7
             "volume_up" -> 8
             "volume_down" -> 9
+            "turn_off" -> HID_SLEEP
+            "turn_on" -> HID_WAKE
             "play_pause", "play", "pause" -> 14
-            "turn_on" -> 17
-            "turn_off" -> 18
+            "channel_up" -> 15
+            "channel_down" -> 16
+            "guide" -> 17
             else -> null
         }
     }

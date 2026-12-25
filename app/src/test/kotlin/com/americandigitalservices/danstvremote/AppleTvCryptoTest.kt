@@ -1,6 +1,7 @@
 package com.americandigitalservices.danstvremote
 
 import com.americandigitalservices.danstvremote.protocol.apple.CompanionClient
+import com.americandigitalservices.danstvremote.protocol.apple.CompanionFrameCipher
 import com.americandigitalservices.danstvremote.protocol.apple.HapCrypto
 import com.americandigitalservices.danstvremote.protocol.apple.HapSession
 import com.americandigitalservices.danstvremote.protocol.apple.HapSrpClient
@@ -147,5 +148,20 @@ class AppleTvCryptoTest {
         assertTrue(CompanionClient.isExcludedNonAppleTvModel("iPhone17,2"))
         assertTrue(CompanionClient.isExcludedNonAppleTvModel("iPad14,3"))
         assertTrue(CompanionClient.isExcludedNonAppleTvModel("AudioAccessory6,1"))
+
+        // CompanionFrameCipher (raw 12-byte LE counter + 4-byte header AAD)
+        val cOut = HapCrypto.randomBytes(32)
+        val cIn = HapCrypto.randomBytes(32)
+        val cSender = CompanionFrameCipher(outKey = cOut, inKey = cIn)
+        val cReceiver = CompanionFrameCipher(outKey = cIn, inKey = cOut)
+        val body = "companion-opack-frame".toByteArray()
+        val wireLen = body.size + 16
+        val hdr = byteArrayOf(0x08, ((wireLen ushr 16) and 0xFF).toByte(), ((wireLen ushr 8) and 0xFF).toByte(), (wireLen and 0xFF).toByte())
+        val ct = cSender.encrypt(body, hdr)
+        assertArrayEquals(body, cReceiver.decrypt(ct, hdr))
+
+        // Verify HID sleep/wake codes match tvOS Companion Link
+        assertEquals(12, CompanionClient.mapCommandToHidCode("turn_off"))
+        assertEquals(13, CompanionClient.mapCommandToHidCode("turn_on"))
     }
 }

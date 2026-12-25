@@ -17,6 +17,7 @@ enum class TlvTag(val byte: Int) {
     PERMISSIONS(0x0B),
     FRAGMENT_DATA(0x0C),
     FRAGMENT_LAST(0x0D),
+    NAME(0x11),
     FLAGS(0x13),
 }
 

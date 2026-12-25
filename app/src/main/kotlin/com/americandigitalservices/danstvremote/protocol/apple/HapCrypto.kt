@@ -132,6 +132,25 @@ object HapCrypto {
     }
 }
 
+/** Whole-frame ChaCha20-Poly1305 cipher with raw 12-byte LE counter nonce for Companion Link (:49153). */
+class CompanionFrameCipher(
+    private val outKey: ByteArray,
+    private val inKey: ByteArray,
+) {
+    private var outCounter = 0L
+    private var inCounter = 0L
+
+    fun encrypt(plaintext: ByteArray, headerAad: ByteArray): ByteArray {
+        val nonce = HapCrypto.counterNonce(outCounter++, padded8Byte = false)
+        return HapCrypto.chacha20Poly1305Encrypt(outKey, nonce, plaintext, aad = headerAad)
+    }
+
+    fun decrypt(ciphertextWithTag: ByteArray, headerAad: ByteArray): ByteArray {
+        val nonce = HapCrypto.counterNonce(inCounter++, padded8Byte = false)
+        return HapCrypto.chacha20Poly1305Decrypt(inKey, nonce, ciphertextWithTag, aad = headerAad)
+    }
+}
+
 /** 1024-byte chunked HAP ChaCha20-Poly1305 stream session (Companion Link & AirPlay). */
 class HapSession(private val padded8ByteNonce: Boolean = true) {
     private var outKey: ByteArray? = null
@@ -222,7 +241,7 @@ class HapSrpClient(
         val exp = a.add(u.multiply(x))
         val s = base.modPow(exp, N)
 
-        val key = HapCrypto.sha512(s.toUnsignedFixed(384))
+        val key = HapCrypto.sha512(s.toUnsignedMinimal())
         sessionKeyBytes = key
 
         val hN = HapCrypto.sha512(nBytes)

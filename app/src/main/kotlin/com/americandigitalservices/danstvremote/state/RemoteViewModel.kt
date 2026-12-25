@@ -433,7 +433,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             refreshApps(device)
         } catch (e: Exception) {
             client.disconnect()
-            _uiState.update { it.copy(isConnecting = false, errorMessage = e.message ?: "Apple TV connect failed") }
+            val msg = e.message.orEmpty()
+            if (msg.contains("re-pair", ignoreCase = true) || msg.contains("identity", ignoreCase = true)) {
+                store.removeCredentials(device.id)
+                refreshDeviceFlags()
+                _uiState.update { it.copy(isConnecting = false, statusMessage = "Stale Apple TV pairing cleared — re-pairing...") }
+                startAppleTvPinPairing(device)
+            } else {
+                _uiState.update { it.copy(isConnecting = false, errorMessage = msg.ifBlank { "Apple TV connect failed" }) }
+            }
         }
     }
 
