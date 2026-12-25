@@ -109,8 +109,10 @@ class CoreModelsAndStorageTest {
     }
 
     @Test
-    fun allThirteenTvPlatformsAndCapabilitiesConfigured() {
-        assertEquals(13, TVPlatform.entries.size)
+    fun allNineteenTvAndAudioPlatformsAndCapabilitiesConfigured() {
+        assertEquals(19, TVPlatform.entries.size)
+        assertEquals(6, TVPlatform.entries.count { it.isAudioDevice })
+        assertEquals(13, TVPlatform.entries.count { !it.isAudioDevice })
         val roku = TVDevice(id = "r", name = "Roku", address = "192.168.1.10", platform = TVPlatform.ROKU)
         assertTrue(roku.paired)
         assertTrue(TVCapability.NOW_PLAYING in roku.capabilities)

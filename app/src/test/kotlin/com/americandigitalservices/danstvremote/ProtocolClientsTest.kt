@@ -2,6 +2,12 @@ package com.americandigitalservices.danstvremote
 
 import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvIdentity
 import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvProto
+import com.americandigitalservices.danstvremote.protocol.audio.DenonMarantzClient
+import com.americandigitalservices.danstvremote.protocol.audio.LgSoundbarClient
+import com.americandigitalservices.danstvremote.protocol.audio.OnkyoPioneerClient
+import com.americandigitalservices.danstvremote.protocol.audio.SamsungSoundbarClient
+import com.americandigitalservices.danstvremote.protocol.audio.SonosClient
+import com.americandigitalservices.danstvremote.protocol.audio.YamahaMusicCastClient
 import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaClient
 import com.americandigitalservices.danstvremote.protocol.brands.MqttPacketCodec
 import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
@@ -26,6 +32,7 @@ import com.americandigitalservices.danstvremote.protocol.samsung.SamsungSmartCry
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
 import com.americandigitalservices.danstvremote.storage.AppIconRepository
 import com.americandigitalservices.danstvremote.storage.AppUpdateChecker
+import com.americandigitalservices.danstvremote.storage.CredentialStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -357,5 +364,66 @@ class ProtocolClientsTest {
         assertNotNull(parsedRelease)
         assertEquals("1.2.0", parsedRelease!!.version)
         assertTrue(parsedRelease.apkDownloadUrl!!.endsWith(".apk"))
+    }
+
+    @Test
+    fun audioReceiverAndSoundbarProtocolsAndLinkedAudioPersistence() {
+        // 1. Denon / Marantz AVR
+        val denonXml = "<Device_Info><FriendlyName>Theater Denon</FriendlyName><ModelName>AVR-X3800H</ModelName><MacAddress>001122334455</MacAddress></Device_Info>"
+        val denon = DenonMarantzClient.parseSsdpOrDeviceXml(denonXml, "192.168.1.90")
+        assertNotNull(denon)
+        assertEquals("Theater Denon", denon!!.name)
+        assertEquals("MVUP", DenonMarantzClient.mapCommandToAvrCode("volume_up"))
+        assertEquals("PWSTANDBY", DenonMarantzClient.mapCommandToAvrCode("turn_off"))
+
+        // 2. Yamaha MusicCast
+        val yamaha = YamahaMusicCastClient.parseDeviceInfoJson(
+            """{"response_code":0,"model_name":"RX-V6A","device_id":"00A0DE123456","api_version":2.08}""",
+            "192.168.1.91",
+        )
+        assertNotNull(yamaha)
+        assertEquals("Yamaha RX-V6A", yamaha!!.name)
+        assertEquals("/YamahaExtendedControl/v1/main/setVolume?volume=up&step=3", YamahaMusicCastClient.mapCommandToYxcPath("volume_up"))
+
+        // 3. Sonos
+        val sonosXml = "<root><device><roomName>Living Room</roomName><modelName>Sonos Arc</modelName><UDN>uuid:RINCON_000E5812345601400</UDN><softwareVersion>16.1</softwareVersion></device></root>"
+        val sonos = SonosClient.parseDeviceDescriptionXml(sonosXml, "192.168.1.92")
+        assertNotNull(sonos)
+        assertEquals("Living Room (Sonos)", sonos!!.name)
+        assertEquals("RINCON_000E5812345601400", sonos.id)
+        assertTrue(SonosClient.buildSoapEnvelope("urn:schemas-upnp-org:service:RenderingControl:1", "SetRelativeVolume", "<Adjustment>3</Adjustment>").contains("u:SetRelativeVolume"))
+
+        // 4. Onkyo / Pioneer eISCP
+        val eiscp = OnkyoPioneerClient.buildEiscpPacket("MVLUP")
+        assertEquals("ISCP", String(eiscp, 0, 4, Charsets.US_ASCII))
+        assertEquals(16 + 8, eiscp.size)
+        val onkyo = OnkyoPioneerClient.parseEcnResponse("!1ECNTX-NR6100/60128/DX/0009B0112233", "192.168.1.93")
+        assertNotNull(onkyo)
+        assertEquals("Onkyo TX-NR6100", onkyo!!.name)
+        assertEquals("AMTTG", OnkyoPioneerClient.mapCommandToEiscp("mute"))
+
+        // 5. Samsung Soundbar WAM
+        val uic = SamsungSoundbarClient.encodeUicCommand("""<name>SetVolume</name><p type="dec" name="volume" val="15"/>""")
+        assertTrue(uic.contains("%3Cname%3ESetVolume%3C/name%3E"))
+        assertFalse(uic.contains("%2F"))
+        val sb = SamsungSoundbarClient.parseSpkNameXml("""<UIC><response result="ok"><spkname><![CDATA[Living Room Q990]]></spkname></response></UIC>""", "192.168.1.94")
+        assertNotNull(sb)
+        assertEquals("Living Room Q990", sb!!.name)
+
+        // 6. LG Soundbar Temescal AES-256-CBC round-trip
+        val lgJson = """{"cmd":"set","data":{"i_vol":22},"msg":"SPK_LIST_VIEW_INFO"}"""
+        val lgFrame = LgSoundbarClient.encryptPacket(lgJson)
+        assertEquals(0x10.toByte(), lgFrame[0])
+        assertEquals(lgJson, LgSoundbarClient.decryptPayload(lgFrame.copyOfRange(5, lgFrame.size)))
+
+        // 7. Linked Audio Device persistence
+        val dir = tempFolder.newFolder("audio-link")
+        val s1 = CredentialStore(dir)
+        s1.setLinkedAudioDeviceId(sonos.id, "apple-tv-1")
+        val s2 = CredentialStore(dir)
+        assertEquals(sonos.id, s2.linkedAudioDeviceId("apple-tv-1"))
+        s2.setLinkedAudioDeviceId(null, "apple-tv-1")
+        val s3 = CredentialStore(dir)
+        assertNull(s3.linkedAudioDeviceId("apple-tv-1"))
     }
 }

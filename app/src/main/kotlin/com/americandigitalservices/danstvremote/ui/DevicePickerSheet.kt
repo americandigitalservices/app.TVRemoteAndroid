@@ -528,7 +528,7 @@ fun DevicePickerSheetContent(
                                                 onHideDevice(device)
                                             },
                                         )
-                                        if (device.paired && device.platform != TVPlatform.ROKU) {
+                                        if (device.paired && device.platform != TVPlatform.ROKU && !device.platform.isAudioDevice) {
                                             DropdownMenuItem(
                                                 text = { Text("Unpair TV", color = RemoteAccentRed) },
                                                 leadingIcon = { Icon(Icons.Default.LinkOff, contentDescription = null, tint = RemoteAccentRed) },

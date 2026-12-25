@@ -8,6 +8,13 @@ import android.net.wifi.WifiManager
 import com.americandigitalservices.danstvremote.model.TVPlatform
 import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvClient
 import com.americandigitalservices.danstvremote.protocol.apple.CompanionClient
+import com.americandigitalservices.danstvremote.protocol.audio.AudioReceiverDeviceInfo
+import com.americandigitalservices.danstvremote.protocol.audio.DenonMarantzClient
+import com.americandigitalservices.danstvremote.protocol.audio.LgSoundbarClient
+import com.americandigitalservices.danstvremote.protocol.audio.OnkyoPioneerClient
+import com.americandigitalservices.danstvremote.protocol.audio.SamsungSoundbarClient
+import com.americandigitalservices.danstvremote.protocol.audio.SonosClient
+import com.americandigitalservices.danstvremote.protocol.audio.YamahaMusicCastClient
 import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaClient
 import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
 import com.americandigitalservices.danstvremote.protocol.brands.PhilipsTvClient
@@ -67,8 +74,12 @@ object DeviceDiscovery {
         55000, // Panasonic VIERA / Legacy Samsung
         56789, // Vestel Smart Center
         5555, // ADB (verified via CNXN handshake)
+        1400, // Sonos UPnP
+        60128, // Onkyo / Pioneer eISCP
+        55001, // Samsung Soundbar WAM
+        9741, // LG Soundbar Temescal
     )
-    private val extraExplicitPorts = listOf(49153, 80, 9000, 60000, 10002, 8008, 36669)
+    private val extraExplicitPorts = listOf(49153, 80, 9000, 60000, 10002, 8008, 36669, 23, 56001)
 
     fun localPrivateSubnetPrefixes(context: Context): Set<String> {
         val prefixes = linkedSetOf<String>()
@@ -205,6 +216,25 @@ object DeviceDiscovery {
         val hisenseJob = if (ssdpLocations.isNotEmpty() || 36669 in openPorts) {
             async { probeHisense(host, openPorts, ssdpLocations, timeout) }
         } else null
+        // AV Receivers & Soundbars
+        val denonJob = if (23 in verifiedPorts || 8080 in verifiedPorts || 80 in openPorts || ssdpLocations.isNotEmpty()) {
+            async { DenonMarantzClient.probe(host, ssdpLocations, timeout)?.toEndpoint(host, ssdpMac) }
+        } else null
+        val yamahaJob = if (80 in openPorts) {
+            async { YamahaMusicCastClient.probe(host, 80, timeout)?.toEndpoint(host, ssdpMac) }
+        } else null
+        val sonosJob = if (1400 in openPorts) {
+            async { SonosClient.probe(host, 1400, timeout)?.toEndpoint(host, ssdpMac) }
+        } else null
+        val onkyoJob = if (60128 in verifiedPorts) {
+            async { OnkyoPioneerClient.probe(host, 60128, timeout.toInt())?.toEndpoint(host, ssdpMac) }
+        } else null
+        val samsungSbJob = if (55001 in verifiedPorts || 56001 in verifiedPorts) {
+            async { SamsungSoundbarClient.probe(host, if (56001 in verifiedPorts) 56001 else 55001, timeout)?.toEndpoint(host, ssdpMac) }
+        } else null
+        val lgSbJob = if (9741 in verifiedPorts) {
+            async { LgSoundbarClient.probe(host, 9741, timeout.toInt())?.toEndpoint(host, ssdpMac) }
+        } else null
 
         val found = mutableListOf<DiscoveredEndpoint>()
         appleJob?.await()?.let { found.add(it) }
@@ -233,6 +263,12 @@ object DeviceDiscovery {
         vestelJob?.await()?.let { found.add(it) }
         sharpJob?.await()?.let { found.add(it) }
         hisenseJob?.await()?.let { found.add(it) }
+        sonosJob?.await()?.let { found.add(it) }
+        denonJob?.await()?.let { if (found.isEmpty()) found.add(it) }
+        yamahaJob?.await()?.let { if (found.isEmpty()) found.add(it) }
+        onkyoJob?.await()?.let { if (found.isEmpty()) found.add(it) }
+        samsungSbJob?.await()?.let { if (found.isEmpty()) found.add(it) }
+        lgSbJob?.await()?.let { if (found.isEmpty()) found.add(it) }
         lgJob?.await()?.let { lg ->
             if (!lg.deviceId.startsWith("lg-") || found.isEmpty()) {
                 found.add(lg)
@@ -261,6 +297,18 @@ object DeviceDiscovery {
         }
         found
     }
+
+    private fun AudioReceiverDeviceInfo.toEndpoint(host: String, ssdpMac: String?): DiscoveredEndpoint =
+        DiscoveredEndpoint(
+            name = name,
+            host = host,
+            platform = platform,
+            model = model,
+            os = os,
+            deviceId = id,
+            servicePort = port,
+            macAddress = ssdpMac ?: macAddress,
+        )
 
     private suspend fun probeRoku(host: String, timeoutMs: Long): DiscoveredEndpoint? {
         val info = RokuTvClient.probeDeviceInfo(host, 8060, timeoutMs) ?: return null
@@ -574,6 +622,8 @@ object DeviceDiscovery {
                     "urn:samsung.com:device:RemoteControlReceiver:1",
                     "urn:lge-com:service:webos-second-screen:1",
                     "urn:dial-multiscreen-org:service:dial:1",
+                    "urn:schemas-upnp-org:device:ZonePlayer:1",
+                    "urn:schemas-upnp-org:device:MediaRenderer:1",
                     "ssdp:all",
                 )
                 for (st in targets) {

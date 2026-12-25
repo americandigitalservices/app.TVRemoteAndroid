@@ -18,6 +18,19 @@ enum class TVPlatform(val displayName: String, val shortBadge: String) {
     PANASONIC("Panasonic VIERA", "Panasonic"),
     VESTEL("Vestel Smart TV", "Vestel"),
     SHARP("Sharp Aquos", "Sharp"),
+    // AV Receivers & Soundbars
+    DENON_MARANTZ("Denon / Marantz AVR", "Denon/Marantz"),
+    YAMAHA("Yamaha MusicCast", "Yamaha"),
+    SONOS("Sonos", "Sonos"),
+    ONKYO_PIONEER("Onkyo / Pioneer AVR", "Onkyo/Pioneer"),
+    SAMSUNG_SOUNDBAR("Samsung Soundbar", "Samsung Audio"),
+    LG_SOUNDBAR("LG Soundbar", "LG Audio");
+
+    val isAudioDevice: Boolean
+        get() = when (this) {
+            DENON_MARANTZ, YAMAHA, SONOS, ONKYO_PIONEER, SAMSUNG_SOUNDBAR, LG_SOUNDBAR -> true
+            else -> false
+        }
 }
 
 enum class TVCapability {
@@ -83,6 +96,8 @@ data class TVDevice(
             TVPlatform.PANASONIC -> if (os.contains("PIN")) panasonicPaired else true
             TVPlatform.VESTEL -> true
             TVPlatform.SHARP -> if (os.contains("Login")) sharpPaired else true
+            TVPlatform.DENON_MARANTZ, TVPlatform.YAMAHA, TVPlatform.SONOS,
+            TVPlatform.ONKYO_PIONEER, TVPlatform.SAMSUNG_SOUNDBAR, TVPlatform.LG_SOUNDBAR -> true
         }
 
     val capabilities: Set<TVCapability>
@@ -186,6 +201,21 @@ data class TVDevice(
                     add(TVCapability.CHANNEL_CONTROLS)
                     add(TVCapability.NUMBER_PAD)
                     add(TVCapability.COLOR_BUTTONS)
+                    add(TVCapability.HDMI_INPUTS)
+                }
+                TVPlatform.DENON_MARANTZ, TVPlatform.YAMAHA, TVPlatform.ONKYO_PIONEER -> {
+                    add(TVCapability.INPUT_SOURCE)
+                    add(TVCapability.EXTENDED_CONTROLS)
+                    add(TVCapability.HDMI_INPUTS)
+                }
+                TVPlatform.SONOS -> {
+                    add(TVCapability.NOW_PLAYING)
+                    add(TVCapability.INPUT_SOURCE)
+                    add(TVCapability.EXTENDED_CONTROLS)
+                }
+                TVPlatform.SAMSUNG_SOUNDBAR, TVPlatform.LG_SOUNDBAR -> {
+                    add(TVCapability.INPUT_SOURCE)
+                    add(TVCapability.EXTENDED_CONTROLS)
                     add(TVCapability.HDMI_INPUTS)
                 }
             }

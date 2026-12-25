@@ -87,6 +87,7 @@ object AppInfoMetadata {
     val supportedBrands = listOf(
         "Apple TV", "Samsung", "LG", "Roku", "Fire TV", "Google TV",
         "Vizio", "Sony", "Hisense", "Philips", "Panasonic", "Vestel", "Sharp",
+        "Denon/Marantz", "Yamaha", "Sonos", "Onkyo/Pioneer", "Samsung Audio", "LG Audio",
     )
 }
 
@@ -99,6 +100,7 @@ fun SettingsPanelSheetContent(
     onUnhideAll: () -> Unit,
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
     onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
+    onSelectLinkedAudio: (String?, String) -> Unit,
     onCheckForUpdates: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -180,6 +182,7 @@ fun SettingsPanelSheetContent(
                     onUnhideAll = onUnhideAll,
                     onToggleHardwareVolumeKeys = onToggleHardwareVolumeKeys,
                     onSelectTouchSensitivity = onSelectTouchSensitivity,
+                    onSelectLinkedAudio = onSelectLinkedAudio,
                     onCheckForUpdates = onCheckForUpdates,
                 )
                 SettingsTab.ABOUT -> AboutTabBody()
@@ -196,6 +199,7 @@ private fun SettingsTabBody(
     onUnhideAll: () -> Unit,
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
     onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
+    onSelectLinkedAudio: (String?, String) -> Unit,
     onCheckForUpdates: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -294,6 +298,43 @@ private fun SettingsTabBody(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = RemoteAccentRed),
                 ) {
                     Text("Disconnect")
+                }
+            }
+
+            if (!dev.platform.isAudioDevice && state.availableAudioDevices.isNotEmpty()) {
+                HorizontalDivider(color = RemoteBorder)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Linked Audio Output (Vol ± / Mute)", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    val linkedId = state.linkedAudioDeviceForConnectedTV?.id
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val tvActive = linkedId == null
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (tvActive) RemoteAccentCyan.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, if (tvActive) RemoteAccentCyan else RemoteBorder, RoundedCornerShape(10.dp))
+                                .clickable { onSelectLinkedAudio(null, dev.id) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text("TV Built-in", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                        }
+                        state.availableAudioDevices.take(3).forEach { audio ->
+                            val active = linkedId == audio.id
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) RemoteAccentCyan.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
+                                    .border(1.dp, if (active) RemoteAccentCyan else RemoteBorder, RoundedCornerShape(10.dp))
+                                    .clickable { onSelectLinkedAudio(audio.id, dev.id) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(audio.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -440,7 +481,7 @@ private fun AboutTabBody() {
         )
     }
 
-    SettingsCard(title = "Supported TV Ecosystems (13 Brands)", icon = Icons.Default.Wifi) {
+    SettingsCard(title = "Supported Ecosystems (13 TVs + 6 Audio)", icon = Icons.Default.Wifi) {
         Text(
             text = AppInfoMetadata.supportedBrands.joinToString(" • "),
             fontSize = 12.sp,

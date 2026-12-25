@@ -46,6 +46,19 @@ All protocols run **100% locally over your Wi-Fi network**:
 | **Vestel Smart Center** | HTTP XML Remote (`:56789`) | Zero-PIN control for EU Toshiba, JVC, Bush, Hitachi, Finlux, and Telefunken TVs |
 | **Sharp Aquos** | TCP Aquos Control (`:10002`) | Open or Username/Password login, nav/volume/channels/inputs |
 
+### Supported AV Receivers & Soundbars (6 Local Audio Ecosystems)
+
+All 6 audio ecosystems work **zero-PIN** as standalone devices or as a **Linked Audio Output** per TV (routing Volume ± and Mute—including Android hardware volume buttons—to your AVR or soundbar while keeping navigation on your TV):
+
+| Audio Ecosystem | Protocol & Port | Features |
+| :--- | :--- | :--- |
+| **Denon / Marantz AVR & HEOS** | HTTP AppDirect (`:8080` / `:80`) + Telnet (`:23`) | Power, Volume ±, Mute, HDMI/TV inputs, OSD menu & HEOS transport |
+| **Yamaha MusicCast** | YXC HTTP JSON (`:80`) | Power, Volume ±, Mute, HDMI/TV/Optical/BT/AirPlay inputs, NetUSB playback |
+| **Sonos Soundbars & Speakers** | UPnP / SOAP (`:1400`) | Volume ±, Mute, Play/Pause/Next/Prev, Live Now Playing, HDMI-ARC/Optical TV switch |
+| **Onkyo / Pioneer / Integra** | eISCP Binary TCP (`:60128`) | Power, Volume ±, Mute, HDMI/TV inputs, OSD menu & transport |
+| **Samsung Wi-Fi Soundbars** | WAM HTTP XML (`:55001` / `:56001`) | Volume ±, Mute, Play/Pause, HDMI/Optical/BT/Wi-Fi input switching |
+| **LG Wi-Fi Soundbars** | Local AES-256-CBC TCP (`:9741`) | Power, Volume ±, Mute, HDMI-ARC/HDMI/Optical/BT/Wi-Fi input switching |
+
 ---
 
 ## Features

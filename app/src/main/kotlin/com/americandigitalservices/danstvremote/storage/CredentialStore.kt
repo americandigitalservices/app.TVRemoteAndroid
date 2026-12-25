@@ -26,6 +26,7 @@ class CredentialStore(private val configDir: File) {
     private val deviceGroupsFile = File(configDir, "device_groups.json")
     private val deviceNamesFile = File(configDir, "device_names.json")
     private val hiddenDevicesFile = File(configDir, "hidden_devices.json")
+    private val linkedAudioFile = File(configDir, "linked_audio.json")
 
     private val _credentials = linkedMapOf<String, StoredDeviceCredentials>()
     private val _knownHosts = mutableListOf<String>()
@@ -34,11 +35,13 @@ class CredentialStore(private val configDir: File) {
     private var _groupMetadata = DeviceGroupMetadata()
     private val _customDeviceNames = linkedMapOf<String, String>()
     private val _hiddenDeviceIds = linkedSetOf<String>()
+    private val _linkedAudioByTvId = linkedMapOf<String, String>()
 
     val knownHosts: List<String> get() = _knownHosts.toList()
     val cachedDevicesById: Map<String, CachedTVDevice> get() = _cachedDevices.toMap()
     val groupMetadata: DeviceGroupMetadata get() = _groupMetadata
     val hiddenDeviceIds: Set<String> get() = _hiddenDeviceIds.toSet()
+    val linkedAudioByTvId: Map<String, String> get() = _linkedAudioByTvId.toMap()
 
     init {
         load()
@@ -71,6 +74,10 @@ class CredentialStore(private val configDir: File) {
         readJson<List<String>>(hiddenDevicesFile)?.let {
             _hiddenDeviceIds.clear()
             _hiddenDeviceIds.addAll(it)
+        }
+        readJson<Map<String, String>>(linkedAudioFile)?.let {
+            _linkedAudioByTvId.clear()
+            _linkedAudioByTvId.putAll(it)
         }
     }
 
@@ -181,6 +188,17 @@ class CredentialStore(private val configDir: File) {
             _hiddenDeviceIds.clear()
             writeJson(hiddenDevicesFile, emptyList<String>())
         }
+    }
+
+    fun linkedAudioDeviceId(tvDeviceId: String): String? = _linkedAudioByTvId[tvDeviceId]
+
+    fun setLinkedAudioDeviceId(audioDeviceId: String?, tvDeviceId: String) {
+        if (audioDeviceId.isNullOrBlank()) {
+            _linkedAudioByTvId.remove(tvDeviceId)
+        } else {
+            _linkedAudioByTvId[tvDeviceId] = audioDeviceId
+        }
+        writeJson(linkedAudioFile, _linkedAudioByTvId)
     }
 
     private inline fun <reified T> readJson(file: File): T? {

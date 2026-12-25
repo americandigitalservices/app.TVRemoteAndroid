@@ -17,6 +17,8 @@ import com.americandigitalservices.danstvremote.model.TVPlatform
 import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvClient
 import com.americandigitalservices.danstvremote.protocol.apple.AirPlayMrpClient
 import com.americandigitalservices.danstvremote.protocol.apple.CompanionClient
+import com.americandigitalservices.danstvremote.protocol.audio.AudioDeviceDispatcher
+import com.americandigitalservices.danstvremote.protocol.audio.SonosClient
 import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaClient
 import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
 import com.americandigitalservices.danstvremote.protocol.brands.PhilipsTvClient
@@ -168,12 +170,24 @@ data class RemoteUiState(
     val touchSensitivity: TouchSensitivity = TouchSensitivity.MEDIUM,
     val appleTvKeyboardFocused: Boolean = false,
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
+    val linkedAudioByTvId: Map<String, String> = emptyMap(),
     val pairingDevice: TVDevice? = null,
     val pairingTarget: PairingTarget? = null,
     val isSubmittingPin: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 ) {
+    val availableAudioDevices: List<TVDevice>
+        get() = devices.filter { it.platform.isAudioDevice }
+
+    val linkedAudioDeviceForConnectedTV: TVDevice?
+        get() {
+            val tv = connectedDevice ?: return null
+            if (tv.platform.isAudioDevice) return null
+            val audioId = linkedAudioByTvId[tv.id] ?: return null
+            return devices.firstOrNull { it.id == audioId && it.platform.isAudioDevice }
+        }
+
     val currentCapabilities: Set<TVCapability>
         get() = if (isDemoMode) {
             setOf(
@@ -267,6 +281,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         RemoteUiState(
             hiddenDeviceCount = store.hiddenDeviceIds.size,
+            linkedAudioByTvId = store.linkedAudioByTvId,
             hardwareVolumeKeysEnabled = prefs.getBoolean(KEY_HARDWARE_VOLUME_KEYS, true),
             touchSensitivity = TouchSensitivity.entries.firstOrNull {
                 it.name == prefs.getString(KEY_TOUCH_SENSITIVITY, TouchSensitivity.MEDIUM.name)
@@ -570,7 +585,55 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 TVPlatform.VESTEL -> connectVestel(device)
                 TVPlatform.SHARP -> connectSharp(device)
                 TVPlatform.HISENSE -> connectHisense(device)
+                TVPlatform.DENON_MARANTZ, TVPlatform.YAMAHA, TVPlatform.SONOS,
+                TVPlatform.ONKYO_PIONEER, TVPlatform.SAMSUNG_SOUNDBAR, TVPlatform.LG_SOUNDBAR ->
+                    connectAudioDevice(device)
             }
+        }
+    }
+
+    fun setLinkedAudioDevice(audioDeviceId: String?, tvDeviceId: String) {
+        store.setLinkedAudioDeviceId(audioDeviceId, tvDeviceId)
+        val audio = audioDeviceId?.let { id -> _uiState.value.devices.firstOrNull { it.id == id } }
+        _uiState.update {
+            it.copy(
+                linkedAudioByTvId = store.linkedAudioByTvId,
+                statusMessage = if (audio != null) "Volume routed to ${audio.name}" else "Volume routed to TV",
+            )
+        }
+    }
+
+    private suspend fun connectAudioDevice(device: TVDevice) {
+        disconnectInternal()
+        _uiState.update { it.copy(isConnecting = true, errorMessage = null) }
+        val connected = device.copy(connected = true)
+        prefs.edit().putString(KEY_LAST_DEVICE_ID, device.id).apply()
+        store.rememberDevice(
+            CachedTVDevice(
+                deviceId = device.id,
+                name = device.originalName,
+                host = device.address,
+                platform = device.platform,
+                model = device.model,
+                os = device.os,
+                servicePort = device.servicePort,
+                macAddress = device.macAddress,
+            )
+        )
+        val np = if (device.platform == TVPlatform.SONOS) {
+            runCatching {
+                SonosClient(device.address, device.servicePort.takeIf { it > 0 } ?: 1400, device.id).fetchNowPlaying()
+            }.getOrNull()
+        } else null
+        _uiState.update {
+            it.copy(
+                isConnecting = false,
+                isDemoMode = false,
+                connectedDevice = connected,
+                nowPlaying = np,
+                apps = emptyList(),
+                statusMessage = "Connected to ${device.name} (${device.platform.shortBadge})",
+            )
         }
     }
 
@@ -604,6 +667,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 if (device.os.contains("Login")) startSharpLoginPairing(device) else connect(device)
             }
             TVPlatform.HISENSE -> startHisensePinPairing(device)
+            TVPlatform.DENON_MARANTZ, TVPlatform.YAMAHA, TVPlatform.SONOS,
+            TVPlatform.ONKYO_PIONEER, TVPlatform.SAMSUNG_SOUNDBAR, TVPlatform.LG_SOUNDBAR -> connect(device)
         }
     }
 
@@ -1727,6 +1792,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         viewModelScope.launch {
+            val linkedAudio = state.linkedAudioDeviceForConnectedTV
+            if (linkedAudio != null && (action == "volume_up" || action == "volume_down" || action == "mute")) {
+                runCatching { AudioDeviceDispatcher.sendCommand(action, linkedAudio) }.onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = "${linkedAudio.name} audio failed: ${err.message}") }
+                }
+                return@launch
+            }
             suspend fun dispatchOnce() {
                 if (action == "turn_on" && dev.macAddress != null) {
                     WakeOnLan.send(dev.macAddress, dev.address)
@@ -1761,6 +1833,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     TVPlatform.VESTEL -> vestelClient?.sendCommand(action)
                     TVPlatform.SHARP -> sharpClient?.sendCommand(action)
                     TVPlatform.HISENSE -> hisenseClient?.sendCommand(action)
+                    TVPlatform.DENON_MARANTZ, TVPlatform.YAMAHA, TVPlatform.SONOS,
+                    TVPlatform.ONKYO_PIONEER, TVPlatform.SAMSUNG_SOUNDBAR, TVPlatform.LG_SOUNDBAR -> {
+                        AudioDeviceDispatcher.sendCommand(action, dev)
+                        if (dev.platform == TVPlatform.SONOS && action in setOf("play", "pause", "play_pause", "next", "previous")) {
+                            val np = runCatching {
+                                SonosClient(dev.address, dev.servicePort.takeIf { it > 0 } ?: 1400, dev.id).fetchNowPlaying()
+                            }.getOrNull()
+                            if (np != null) _uiState.update { it.copy(nowPlaying = np) }
+                        }
+                    }
                 }
             }
             try {
