@@ -259,6 +259,15 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                             },
                         )
                     }
+                    if (state.connectedDevice?.platform == TVPlatform.APPLE_TV) {
+                        DropdownMenuItem(
+                            text = { Text("Start Screensaver") },
+                            onClick = {
+                                showMenu = false
+                                fire("screensaver")
+                            },
+                        )
+                    }
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Settings...") },
@@ -1071,6 +1080,14 @@ private fun ExtendedTvControlsBody(platform: TVPlatform?, onCommand: (String) ->
             }
             PillButton(label = "Info", modifier = Modifier.weight(1f), onClick = { onCommand("info") })
             PillButton(label = "Exit", modifier = Modifier.weight(1f), onClick = { onCommand("exit") })
+        }
+        if (isSamsung || platform == TVPlatform.LG || platform == TVPlatform.SONY) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(label = "Aspect", modifier = Modifier.weight(1f), onClick = { onCommand("aspect_ratio") })
+                if (isSamsung || platform == TVPlatform.SONY) {
+                    PillButton(label = "Sleep", modifier = Modifier.weight(1f), onClick = { onCommand("sleep_timer") })
+                }
+            }
         }
 
         Text("Playback", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)

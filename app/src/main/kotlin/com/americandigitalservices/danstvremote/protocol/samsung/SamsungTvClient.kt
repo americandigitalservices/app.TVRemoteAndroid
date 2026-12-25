@@ -243,6 +243,8 @@ class SamsungTvClient(
             "settings_menu" -> "KEY_MENU"
             "tools" -> "KEY_TOOLS"
             "search" -> "KEY_SEARCH"
+            "aspect_ratio" -> "KEY_PICTURE_SIZE"
+            "sleep_timer" -> "KEY_SLEEP"
             "tv_tuner" -> "KEY_TV"
             "num_dash" -> "KEY_MINUS"
             "stop" -> "KEY_STOP"

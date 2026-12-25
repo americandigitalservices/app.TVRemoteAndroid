@@ -196,6 +196,9 @@ class SonyBraviaClient(val host: String, val port: Int = 80) {
             "num_7" -> "AAAAAQAAAAEAAAAGAw=="
             "num_8" -> "AAAAAQAAAAEAAAAHAw=="
             "num_9" -> "AAAAAQAAAAEAAAAIAw=="
+            "num_dash" -> "AAAAAgAAAJcAAAAdAw=="
+            "aspect_ratio" -> "AAAAAgAAAKQAAAA9Aw=="
+            "sleep_timer" -> "AAAAAQAAAAEAAAA2Aw=="
             else -> null
         }
 

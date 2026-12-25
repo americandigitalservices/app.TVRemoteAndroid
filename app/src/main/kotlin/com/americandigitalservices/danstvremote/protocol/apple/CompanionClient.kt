@@ -686,6 +686,7 @@ class CompanionClient(
             "volume_up" -> 8
             "volume_down" -> 9
             "search", "siri" -> 10
+            "screensaver" -> 11
             "turn_off" -> HID_SLEEP
             "turn_on" -> HID_WAKE
             "play_pause", "play", "pause" -> 14
