@@ -2,11 +2,13 @@ package com.americandigitalservices.danstvremote.discovery
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import com.americandigitalservices.danstvremote.model.TVPlatform
 import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvClient
 import com.americandigitalservices.danstvremote.protocol.apple.CompanionClient
-import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaDiscovery
+import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaClient
 import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
 import com.americandigitalservices.danstvremote.protocol.brands.PhilipsTvClient
 import com.americandigitalservices.danstvremote.protocol.brands.SharpAquosClient
@@ -15,6 +17,7 @@ import com.americandigitalservices.danstvremote.protocol.brands.VestelTvClient
 import com.americandigitalservices.danstvremote.protocol.brands.VizioTvClient
 import com.americandigitalservices.danstvremote.protocol.common.OkHttpLanClient
 import com.americandigitalservices.danstvremote.protocol.firetv.FireTvClient
+import com.americandigitalservices.danstvremote.protocol.lg.LgNetCastClient
 import com.americandigitalservices.danstvremote.protocol.lg.LgTvClient
 import com.americandigitalservices.danstvremote.protocol.roku.RokuTvClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
@@ -22,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -64,7 +68,7 @@ object DeviceDiscovery {
         56789, // Vestel Smart Center
         5555, // ADB (verified via CNXN handshake)
     )
-    private val extraExplicitPorts = listOf(49153, 80, 9000, 60000, 10002, 8008)
+    private val extraExplicitPorts = listOf(49153, 80, 9000, 60000, 10002, 8008, 36669)
 
     fun localPrivateSubnetPrefixes(context: Context): Set<String> {
         val prefixes = linkedSetOf<String>()
@@ -130,9 +134,11 @@ object DeviceDiscovery {
         } else {
             val subnets = localPrivateSubnetPrefixes(context)
             val ssdpDeferred = async { browseSsdp(context, timeoutMs.coerceAtMost(2_000)) }
+            val mdnsDeferred = async { browseMdns(context, timeoutMs.coerceAtMost(1_800)) }
             val sweepDeferred = async { sweepSubnets(subnets, sweepPorts, connectTimeoutMs = 280) }
 
             val ssdp = ssdpDeferred.await()
+            val mdnsHosts = mdnsDeferred.await()
             val swept = sweepDeferred.await()
             ssdpLocations = ssdp.locationsByHost
             ssdpMacs = ssdp.macByHost
@@ -142,7 +148,7 @@ object DeviceDiscovery {
                 verifiedPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
             }
 
-            val priorityHosts = (knownHosts + ssdp.hosts).toSet()
+            val priorityHosts = (knownHosts + ssdp.hosts + mdnsHosts).toSet()
             if (priorityHosts.isNotEmpty()) {
                 val extra = probeOpenPorts(priorityHosts, sweepPorts + extraExplicitPorts, connectTimeoutMs = 600)
                 extra.forEach { (h, ps) ->
@@ -186,7 +192,7 @@ object DeviceDiscovery {
         val appleJob = if (7000 in openPorts || 49153 in openPorts) async { probeAppleTv(host, timeout) } else null
         val rokuJob = if (8060 in openPorts) async { probeRoku(host, timeout) } else null
         val samsungJob = if (8001 in openPorts) async { probeSamsung(host, timeout) } else null
-        val lgJob = if (3001 in verifiedPorts || 3000 in verifiedPorts || ssdpLocations.isNotEmpty()) {
+        val lgJob = if (3001 in verifiedPorts || 3000 in verifiedPorts || 8080 in verifiedPorts || ssdpLocations.isNotEmpty()) {
             async { probeLg(host, verifiedPorts, ssdpLocations, timeout) }
         } else null
         val androidJob = if (6466 in openPorts) async { probeAndroidTv(host, timeout.toInt()) } else null
@@ -196,7 +202,9 @@ object DeviceDiscovery {
         val panasonicJob = if (55000 in openPorts) async { probePanasonic(host, timeout) } else null
         val vestelJob = if (56789 in openPorts) async { probeVestel(host, timeout) } else null
         val sharpJob = if (10002 in openPorts) async { probeSharp(host, timeout.toInt()) } else null
-        val hisenseJob = if (ssdpLocations.isNotEmpty()) async { probeHisense(host, ssdpLocations, timeout) } else null
+        val hisenseJob = if (ssdpLocations.isNotEmpty() || 36669 in openPorts) {
+            async { probeHisense(host, openPorts, ssdpLocations, timeout) }
+        } else null
 
         val found = mutableListOf<DiscoveredEndpoint>()
         appleJob?.await()?.let { found.add(it) }
@@ -296,6 +304,18 @@ object DeviceDiscovery {
                     macAddress = info.macAddress,
                 )
             }
+            val netCast = LgNetCastClient.parseSsdpDescriptionXml(xml, host)
+            if (netCast != null) {
+                return DiscoveredEndpoint(
+                    name = netCast.name,
+                    host = host,
+                    platform = TVPlatform.LG,
+                    model = netCast.modelName,
+                    os = netCast.os,
+                    deviceId = netCast.id,
+                    servicePort = 8080,
+                )
+            }
         }
         for (port in listOf(3001, 3000).filter { it in verifiedPorts }) {
             if (LgTvClient.probeWebOSHandshake(host, port, timeoutMs.coerceAtMost(1_000))) {
@@ -307,6 +327,19 @@ object DeviceDiscovery {
                     os = "webOS",
                     deviceId = "lg-$host",
                     servicePort = port,
+                )
+            }
+        }
+        if (8080 in verifiedPorts) {
+            LgNetCastClient.probeHttp(host, 8080, timeoutMs.coerceAtMost(1_000))?.let { nc ->
+                return DiscoveredEndpoint(
+                    name = nc.name,
+                    host = host,
+                    platform = TVPlatform.LG,
+                    model = nc.modelName,
+                    os = nc.os,
+                    deviceId = nc.id,
+                    servicePort = 8080,
                 )
             }
         }
@@ -414,7 +447,7 @@ object DeviceDiscovery {
             host = host,
             platform = TVPlatform.SHARP,
             model = info.model,
-            os = "Aquos",
+            os = info.os,
             deviceId = info.id,
             servicePort = info.port,
         )
@@ -422,6 +455,7 @@ object DeviceDiscovery {
 
     private suspend fun probeHisense(
         host: String,
+        openPorts: Set<Int>,
         ssdpLocations: Set<String>,
         timeoutMs: Long,
     ): DiscoveredEndpoint? {
@@ -432,7 +466,7 @@ object DeviceDiscovery {
                     if (resp.isSuccessful) resp.body?.string() else null
                 }
             }.getOrNull() ?: continue
-            val info = HisenseVidaaDiscovery.parseSsdpDescriptionXml(xml, host) ?: continue
+            val info = HisenseVidaaClient.parseSsdpDescriptionXml(xml, host) ?: continue
             return DiscoveredEndpoint(
                 name = info.name,
                 host = host,
@@ -442,6 +476,19 @@ object DeviceDiscovery {
                 deviceId = info.id,
                 servicePort = info.port,
             )
+        }
+        if (36669 in openPorts) {
+            HisenseVidaaClient.probeMqtt(host, 36669, timeoutMs.toInt().coerceAtMost(1_400))?.let { info ->
+                return DiscoveredEndpoint(
+                    name = info.name,
+                    host = host,
+                    platform = TVPlatform.HISENSE,
+                    model = info.model,
+                    os = "VIDAA",
+                    deviceId = info.id,
+                    servicePort = info.port,
+                )
+            }
         }
         return null
     }
@@ -557,5 +604,52 @@ object DeviceDiscovery {
             if (lock?.isHeld == true) runCatching { lock.release() }
         }
         return SsdpScanResult(hosts, locs, macs)
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun browseMdns(context: Context, timeoutMs: Long): Set<String> {
+        val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return emptySet()
+        val serviceTypes = listOf(
+            "_companion-link._tcp.",
+            "_airplay._tcp.",
+            "_androidtvremote2._tcp.",
+            "_googlecast._tcp.",
+        )
+        val hosts = ConcurrentHashMap.newKeySet<String>()
+        val listeners = mutableListOf<NsdManager.DiscoveryListener>()
+        try {
+            for (type in serviceTypes) {
+                val listener = object : NsdManager.DiscoveryListener {
+                    override fun onDiscoveryStarted(serviceType: String) = Unit
+                    override fun onDiscoveryStopped(serviceType: String) = Unit
+                    override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+                    override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+                    override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
+                    override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                        runCatching {
+                            nsd.resolveService(
+                                serviceInfo,
+                                object : NsdManager.ResolveListener {
+                                    override fun onResolveFailed(si: NsdServiceInfo, errorCode: Int) = Unit
+                                    override fun onServiceResolved(si: NsdServiceInfo) {
+                                        val addr = si.host
+                                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                                            addr.hostAddress?.let { hosts.add(it) }
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                if (runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }.isSuccess) {
+                    listeners.add(listener)
+                }
+            }
+            delay(timeoutMs)
+        } finally {
+            listeners.forEach { runCatching { nsd.stopServiceDiscovery(it) } }
+        }
+        return hosts
     }
 }
