@@ -642,6 +642,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                 onUnhideAll = viewModel::unhideAllDevices,
                 onToggleHardwareVolumeKeys = viewModel::setHardwareVolumeKeysEnabled,
                 onSelectTouchSensitivity = viewModel::setTouchSensitivity,
+                onCheckForUpdates = viewModel::checkForUpdates,
                 onDismiss = { activeSettingsTab = null },
             )
         }

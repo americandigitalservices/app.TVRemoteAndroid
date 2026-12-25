@@ -3,6 +3,7 @@ package com.americandigitalservices.danstvremote.state
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.americandigitalservices.danstvremote.BuildConfig
 import com.americandigitalservices.danstvremote.discovery.DeviceDiscovery
 import com.americandigitalservices.danstvremote.discovery.DiscoveredEndpoint
 import com.americandigitalservices.danstvremote.model.CachedTVDevice
@@ -33,7 +34,9 @@ import com.americandigitalservices.danstvremote.protocol.samsung.SamsungEncrypte
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungLegacyClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
 import com.americandigitalservices.danstvremote.storage.AppIconRepository
+import com.americandigitalservices.danstvremote.storage.AppUpdateChecker
 import com.americandigitalservices.danstvremote.storage.CredentialStore
+import com.americandigitalservices.danstvremote.storage.UpdateCheckState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -164,6 +167,7 @@ data class RemoteUiState(
     val hardwareVolumeKeysEnabled: Boolean = true,
     val touchSensitivity: TouchSensitivity = TouchSensitivity.MEDIUM,
     val appleTvKeyboardFocused: Boolean = false,
+    val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     val pairingDevice: TVDevice? = null,
     val pairingTarget: PairingTarget? = null,
     val isSubmittingPin: Boolean = false,
@@ -452,6 +456,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun setTouchSensitivity(sensitivity: TouchSensitivity) {
         prefs.edit().putString(KEY_TOUCH_SENSITIVITY, sensitivity.name).apply()
         _uiState.update { it.copy(touchSensitivity = sensitivity) }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
+            val result = AppUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            _uiState.update { it.copy(updateCheckState = result) }
+        }
     }
 
     /** Called on Activity.onResume() to transparently restore dropped sockets after tablet sleep. */

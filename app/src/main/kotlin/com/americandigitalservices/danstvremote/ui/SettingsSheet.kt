@@ -60,7 +60,9 @@ import com.americandigitalservices.danstvremote.BuildConfig
 import com.americandigitalservices.danstvremote.R
 import com.americandigitalservices.danstvremote.state.RemoteUiState
 import com.americandigitalservices.danstvremote.state.TouchSensitivity
+import com.americandigitalservices.danstvremote.storage.UpdateCheckState
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentCyan
+import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentGreen
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentRed
 import com.americandigitalservices.danstvremote.ui.theme.RemoteBorder
 import com.americandigitalservices.danstvremote.ui.theme.RemoteSurface
@@ -97,6 +99,7 @@ fun SettingsPanelSheetContent(
     onUnhideAll: () -> Unit,
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
     onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -177,6 +180,7 @@ fun SettingsPanelSheetContent(
                     onUnhideAll = onUnhideAll,
                     onToggleHardwareVolumeKeys = onToggleHardwareVolumeKeys,
                     onSelectTouchSensitivity = onSelectTouchSensitivity,
+                    onCheckForUpdates = onCheckForUpdates,
                 )
                 SettingsTab.ABOUT -> AboutTabBody()
             }
@@ -192,7 +196,12 @@ private fun SettingsTabBody(
     onUnhideAll: () -> Unit,
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
     onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
+    onCheckForUpdates: () -> Unit,
 ) {
+    val context = LocalContext.current
+    fun openUrl(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
     SettingsCard(title = "Remote Controls", icon = Icons.AutoMirrored.Filled.VolumeUp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -327,6 +336,46 @@ private fun SettingsTabBody(
             if (state.hiddenDeviceCount > 0) {
                 OutlinedButton(onClick = onUnhideAll) {
                     Text("Show Hidden")
+                }
+            }
+        }
+    }
+
+    SettingsCard(title = "Updates", icon = Icons.Default.NewReleases) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(AppInfoMetadata.versionSummary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                val statusText = when (val u = state.updateCheckState) {
+                    is UpdateCheckState.Idle -> "Check GitHub Releases for a newer APK"
+                    is UpdateCheckState.Checking -> "Checking GitHub Releases..."
+                    is UpdateCheckState.UpToDate -> "You're up to date (v${u.currentVersion})"
+                    is UpdateCheckState.UpdateAvailable -> "Version ${u.release.version} is available!"
+                    is UpdateCheckState.Error -> u.message
+                }
+                val statusColor = when (state.updateCheckState) {
+                    is UpdateCheckState.UpdateAvailable -> RemoteAccentGreen
+                    is UpdateCheckState.Error -> RemoteAccentRed
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Text(statusText, fontSize = 12.sp, color = statusColor)
+            }
+            Spacer(Modifier.width(8.dp))
+            when (val u = state.updateCheckState) {
+                is UpdateCheckState.UpdateAvailable -> {
+                    Button(onClick = { openUrl(u.release.apkDownloadUrl ?: u.release.releaseUrl) }) {
+                        Text("Download")
+                    }
+                }
+                else -> {
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = state.updateCheckState !is UpdateCheckState.Checking,
+                    ) {
+                        Text(if (state.updateCheckState is UpdateCheckState.Checking) "Checking..." else "Check")
+                    }
                 }
             }
         }

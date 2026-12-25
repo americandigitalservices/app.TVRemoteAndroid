@@ -25,6 +25,7 @@ import com.americandigitalservices.danstvremote.protocol.samsung.SamsungLegacyCl
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungSmartCrypto
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
 import com.americandigitalservices.danstvremote.storage.AppIconRepository
+import com.americandigitalservices.danstvremote.storage.AppUpdateChecker
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -345,5 +346,16 @@ class ProtocolClientsTest {
         assertTrue(AppIconRepository.isLikelyImage(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47) + ByteArray(20)))
         assertFalse(AppIconRepository.isLikelyImage("<html>Not Found</html>".toByteArray()))
         assertEquals("com.apple.tv", AppIconRepository.appleStoreBundleIds["com.apple.TVWatchList"])
+
+        // GitHub Releases update checker helpers
+        assertTrue(AppUpdateChecker.compareSemver("1.0.0-debug", "1.0.1") < 0)
+        assertEquals(0, AppUpdateChecker.compareSemver("v1.0.0", "1.0.0"))
+        assertTrue(AppUpdateChecker.compareSemver("1.10.0", "1.9.0") > 0)
+        val parsedRelease = AppUpdateChecker.parseLatestReleaseJson(
+            """{"tag_name":"v1.2.0","html_url":"https://github.com/org/repo/releases/tag/v1.2.0","assets":[{"browser_download_url":"https://github.com/org/repo/releases/download/v1.2.0/DansTVRemote-1.2.0.apk"}]}"""
+        )
+        assertNotNull(parsedRelease)
+        assertEquals("1.2.0", parsedRelease!!.version)
+        assertTrue(parsedRelease.apkDownloadUrl!!.endsWith(".apk"))
     }
 }
