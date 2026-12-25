@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Home
@@ -41,12 +42,15 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -75,7 +79,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import java.io.File
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -306,6 +312,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                         ) {
                             AppsGridBody(
                                 apps = state.apps,
+                                appIconPaths = state.appIconPaths,
                                 searchQuery = appSearch,
                                 onSearchChange = { appSearch = it },
                                 onLaunch = { app ->
@@ -384,6 +391,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                     } else {
                                         AppsGridBody(
                                             apps = state.apps,
+                                            appIconPaths = state.appIconPaths,
                                             searchQuery = appSearch,
                                             onSearchChange = { appSearch = it },
                                             onLaunch = { app ->
@@ -450,6 +458,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                                 MainTab.TV_CONTROLS -> ExtendedTvControlsBody(onCommand = ::fire)
                                 MainTab.APPS -> AppsGridBody(
                                     apps = state.apps,
+                                    appIconPaths = state.appIconPaths,
                                     searchQuery = appSearch,
                                     onSearchChange = { appSearch = it },
                                     onLaunch = { app ->
@@ -888,6 +897,7 @@ private fun ExtendedTvControlsBody(onCommand: (String) -> Unit) {
 @Composable
 private fun AppsGridBody(
     apps: List<TVApp>,
+    appIconPaths: Map<String, String>,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     onLaunch: (TVApp) -> Unit,
@@ -921,38 +931,58 @@ private fun AppsGridBody(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(filtered, key = { it.id }) { app ->
+                    val localIconPath = appIconPaths[app.id]
+                    val (badgeColors, fallbackIcon) = appFallbackVisual(app.id)
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(RemoteSurface)
+                            .background(RemoteSurfaceElevated)
                             .border(1.dp, RemoteBorder, RoundedCornerShape(14.dp))
                             .clickable { onLaunch(app) }
-                            .padding(12.dp),
+                            .padding(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(54.dp)
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(RemoteAccentCyan.copy(alpha = 0.16f)),
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Brush.linearGradient(badgeColors)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (!app.iconUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = app.iconUrl,
-                                    contentDescription = app.name,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Icon(Icons.Default.Apps, contentDescription = null, tint = RemoteAccentCyan)
+                            when {
+                                localIconPath != null -> {
+                                    AsyncImage(
+                                        model = File(localIconPath),
+                                        contentDescription = app.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                !app.iconUrl.isNullOrBlank() -> {
+                                    AsyncImage(
+                                        model = app.iconUrl,
+                                        contentDescription = app.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        fallbackIcon,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp),
+                                    )
+                                }
                             }
                         }
                         Text(
                             text = app.name,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
+                            color = RemoteTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -961,6 +991,15 @@ private fun AppsGridBody(
             }
         }
     }
+}
+
+private fun appFallbackVisual(appId: String): Pair<List<Color>, ImageVector> = when (appId) {
+    "com.apple.TVSettings" -> listOf(Color(0xFF6B7280), Color(0xFF374151)) to Icons.Default.Settings
+    "com.apple.TVAppStore" -> listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)) to Icons.Default.ShoppingBag
+    "com.apple.TVSearch" -> listOf(Color(0xFF64748B), Color(0xFF334155)) to Icons.Default.Search
+    "com.apple.TVHomeSharing" -> listOf(Color(0xFFFB923C), Color(0xFFEA580C)) to Icons.Default.Computer
+    "com.apple.Sing" -> listOf(Color(0xFFF43F5E), Color(0xFFBE123C)) to Icons.Default.Mic
+    else -> listOf(Color(0xFF1E3A5F), Color(0xFF172554)) to Icons.Default.Apps
 }
 
 @Composable

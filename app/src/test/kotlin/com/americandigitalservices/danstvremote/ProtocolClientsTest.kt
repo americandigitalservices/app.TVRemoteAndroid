@@ -19,6 +19,7 @@ import com.americandigitalservices.danstvremote.protocol.samsung.SamsungEncrypte
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungLegacyClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungSmartCrypto
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
+import com.americandigitalservices.danstvremote.storage.AppIconRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -284,5 +285,12 @@ class ProtocolClientsTest {
         assertNotNull(hisense)
         assertEquals("Family Room Hisense", hisense!!.name)
         assertNull(HisenseVidaaDiscovery.parseSsdpDescriptionXml("<root><device><manufacturer>Other</manufacturer></device></root>", "192.168.1.91"))
+
+        // App icon repository helpers
+        val itunesSample = """{"resultCount":1,"results":[{"artworkUrl100":"https://example.com/100.jpg","artworkUrl512":"https://example.com/512.jpg"}]}"""
+        assertEquals("https://example.com/512.jpg", AppIconRepository.parseItunesArtworkUrl(itunesSample))
+        assertTrue(AppIconRepository.isLikelyImage(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47) + ByteArray(20)))
+        assertFalse(AppIconRepository.isLikelyImage("<html>Not Found</html>".toByteArray()))
+        assertEquals("com.apple.tv", AppIconRepository.appleStoreBundleIds["com.apple.TVWatchList"])
     }
 }

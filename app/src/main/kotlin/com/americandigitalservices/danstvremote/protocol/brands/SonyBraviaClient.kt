@@ -1,9 +1,11 @@
 package com.americandigitalservices.danstvremote.protocol.brands
 
+import com.americandigitalservices.danstvremote.model.TVApp
 import com.americandigitalservices.danstvremote.protocol.common.OkHttpLanClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,6 +32,42 @@ class SonyBraviaClient(val host: String, val port: Int = 80) {
         psk?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("X-Auth-PSK", it) }
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw Exception("Sony Bravia command failed (HTTP ${resp.code})")
+        }
+    }
+
+    suspend fun fetchApps(): List<TVApp> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = """{"method":"getApplicationList","id":60,"params":[],"version":"1.0"}"""
+            val req = Request.Builder()
+                .url("http://$host:$port/sony/appControl")
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .apply { psk?.takeIf { it.isNotBlank() }?.let { header("X-Auth-PSK", it) } }
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val raw = resp.body?.string() ?: return@use emptyList()
+                val arr = json.parseToJsonElement(raw).jsonObject["result"]
+                    ?.jsonArray?.firstOrNull()?.jsonArray ?: return@use emptyList()
+                arr.mapNotNull { el ->
+                    val o = el.jsonObject
+                    val uri = o["uri"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val title = o["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val icon = o["icon"]?.jsonPrimitive?.contentOrNull
+                    TVApp(id = uri, name = title, iconUrl = icon)
+                }.sortedBy { it.name.lowercase() }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun launchApp(uri: String) = withContext(Dispatchers.IO) {
+        val body = """{"method":"setActiveApp","id":601,"params":[{"uri":"$uri"}],"version":"1.0"}"""
+        val req = Request.Builder()
+            .url("http://$host:$port/sony/appControl")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .apply { psk?.takeIf { it.isNotBlank() }?.let { header("X-Auth-PSK", it) } }
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw Exception("Sony Bravia launch failed (HTTP ${resp.code})")
         }
     }
 

@@ -29,6 +29,7 @@ import com.americandigitalservices.danstvremote.protocol.roku.RokuTvClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungEncryptedClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungLegacyClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
+import com.americandigitalservices.danstvremote.storage.AppIconRepository
 import com.americandigitalservices.danstvremote.storage.CredentialStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -107,6 +108,7 @@ data class RemoteUiState(
     val connectedDevice: TVDevice? = null,
     val nowPlaying: NowPlayingInfo? = null,
     val apps: List<TVApp> = emptyList(),
+    val appIconPaths: Map<String, String> = emptyMap(),
     val isDemoMode: Boolean = false,
     val hardwareVolumeKeysEnabled: Boolean = true,
     val pairingDevice: TVDevice? = null,
@@ -155,6 +157,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private val configDir = File(application.filesDir, "danstvremote")
     private val store = CredentialStore(configDir)
+    private val iconRepo = AppIconRepository(application.cacheDir)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Application.MODE_PRIVATE)
 
     private var activeSubnets: Set<String> = DeviceDiscovery.localPrivateSubnetPrefixes(application)
@@ -184,6 +187,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var pairingVizioClient: VizioTvClient? = null
     private var pairingJob: Job? = null
     private var nowPlayingJob: Job? = null
+    private var iconLoadJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         RemoteUiState(
@@ -507,7 +511,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 client.connect(decoded.first, decoded.second)
                 samsungEncryptedClient = client
                 finalizeConnection(device, "Connected to ${device.name}")
-                _uiState.update { it.copy(apps = SamsungTvClient.curatedApps) }
+                updateAppsAndLoadIcons(SamsungTvClient.curatedApps)
             } catch (e: Exception) {
                 client.disconnect()
                 _uiState.update { it.copy(isConnecting = false, errorMessage = e.message ?: "Samsung H/J connect failed") }
@@ -535,7 +539,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             }
             samsungClient = client
             finalizeConnection(device, "Connected to ${device.name}")
-            _uiState.update { it.copy(apps = SamsungTvClient.curatedApps) }
+            updateAppsAndLoadIcons(SamsungTvClient.curatedApps)
         } catch (e: Exception) {
             _uiState.update { it.copy(isConnecting = false, errorMessage = e.message ?: "Samsung connect failed") }
         }
@@ -583,7 +587,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 disconnectInternal()
                 samsungClient = client
                 finalizeConnection(device, "Connected to ${device.name}")
-                _uiState.update { it.copy(apps = SamsungTvClient.curatedApps) }
+                updateAppsAndLoadIcons(SamsungTvClient.curatedApps)
             } catch (e: Exception) {
                 client.disconnect()
                 _uiState.update {
@@ -768,7 +772,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         client.connect(sid, ctxKey)
                         samsungEncryptedClient = client
                         finalizeConnection(device, "Connected to ${device.name}")
-                        _uiState.update { it.copy(apps = SamsungTvClient.curatedApps) }
+                        updateAppsAndLoadIcons(SamsungTvClient.curatedApps)
                     }
                     PairingTarget.FIRE_TV_PIN -> {
                         val client = pairingFireClient ?: FireTvClient(device.address, keyDir = configDir)
@@ -884,6 +888,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         client.configureAuth(psk)
         sonyClient = client
         finalizeConnection(device, "Connected to ${device.name}")
+        refreshApps(device)
     }
 
     private fun startSonyPskPairing(device: TVDevice) {
@@ -983,9 +988,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 TVPlatform.FIRE_TV -> fireTvClient?.fetchApps().orEmpty()
                 TVPlatform.ANDROID_TV -> androidTvClient?.fetchApps().orEmpty()
                 TVPlatform.SAMSUNG -> SamsungTvClient.curatedApps
+                TVPlatform.SONY -> sonyClient?.fetchApps().orEmpty()
                 else -> emptyList()
             }
-            _uiState.update { it.copy(apps = list) }
+            updateAppsAndLoadIcons(list)
+        }
+    }
+
+    private fun updateAppsAndLoadIcons(list: List<TVApp>) {
+        val preCached = buildMap {
+            for (app in list) {
+                iconRepo.cachedIconPath(app.id)?.let { put(app.id, it) }
+            }
+        }
+        _uiState.update { it.copy(apps = list, appIconPaths = it.appIconPaths + preCached) }
+
+        iconLoadJob?.cancel()
+        iconLoadJob = viewModelScope.launch {
+            iconRepo.resolveIcons(list) { appId, localPath ->
+                _uiState.update { s -> s.copy(appIconPaths = s.appIconPaths + (appId to localPath)) }
+            }
         }
     }
 
@@ -1039,6 +1061,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 statusMessage = "Demo Mode — simulated TV active",
             )
         }
+        updateAppsAndLoadIcons(demoAppsList)
     }
 
     fun disconnect() {
@@ -1205,6 +1228,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     TVPlatform.LG -> lgClient?.launchApp(app.id)
                     TVPlatform.FIRE_TV -> fireTvClient?.launchApp(app.id)
                     TVPlatform.ANDROID_TV -> androidTvClient?.launchApp(app.id)
+                    TVPlatform.SONY -> sonyClient?.launchApp(app.id)
                     else -> Unit
                 }
                 _uiState.update { it.copy(statusMessage = "Launched ${app.name}") }
