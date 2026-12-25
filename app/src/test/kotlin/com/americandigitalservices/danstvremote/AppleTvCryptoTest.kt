@@ -105,7 +105,13 @@ class AppleTvCryptoTest {
         val sharedBA = HapCrypto.x25519SharedSecret(privB, pubA)
         assertArrayEquals(sharedAB, sharedBA)
 
-        // ChaCha20-Poly1305 tamper rejection
+        // ChaCha20-Poly1305 tamper rejection + RFC 5869 empty-salt HKDF-SHA512 (Companion session keys)
+        val emptySaltOut = HapCrypto.hkdfSha512("", "ClientEncrypt-main", sharedAB, 32)
+        val emptySaltIn = HapCrypto.hkdfSha512("", "ServerEncrypt-main", sharedAB, 32)
+        assertEquals(32, emptySaltOut.size)
+        assertEquals(32, emptySaltIn.size)
+        assertFalse(emptySaltOut.contentEquals(emptySaltIn))
+
         val key = HapCrypto.hkdfSha512("salt", "info", sharedAB, 32)
         val nonce = HapCrypto.hapNonce("PS-Msg05")
         val ct = HapCrypto.chacha20Poly1305Encrypt(key, nonce, msg)

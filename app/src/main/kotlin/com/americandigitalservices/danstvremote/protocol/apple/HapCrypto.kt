@@ -46,7 +46,10 @@ object HapCrypto {
     }
 
     fun hkdfSha512(salt: String, info: String, secret: ByteArray, length: Int = 32): ByteArray {
-        val prk = hmacSha512(salt.toByteArray(Charsets.UTF_8), secret)
+        val rawSalt = salt.toByteArray(Charsets.UTF_8)
+        // RFC 5869 §2.2: if salt is not provided / empty, use a string of HashLen (64) zero bytes
+        val effectiveSalt = if (rawSalt.isEmpty()) ByteArray(64) else rawSalt
+        val prk = hmacSha512(effectiveSalt, secret)
         val infoBytes = info.toByteArray(Charsets.UTF_8)
         val out = ByteArrayOutputStream()
         var prev = ByteArray(0)
