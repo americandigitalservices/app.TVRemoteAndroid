@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Info
@@ -36,6 +37,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,6 +94,7 @@ fun SettingsPanelSheetContent(
     onConnectDemo: () -> Unit,
     onDisconnect: () -> Unit,
     onUnhideAll: () -> Unit,
+    onToggleHardwareVolumeKeys: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -170,6 +173,7 @@ fun SettingsPanelSheetContent(
                     },
                     onDisconnect = onDisconnect,
                     onUnhideAll = onUnhideAll,
+                    onToggleHardwareVolumeKeys = onToggleHardwareVolumeKeys,
                 )
                 SettingsTab.ABOUT -> AboutTabBody()
             }
@@ -183,7 +187,29 @@ private fun SettingsTabBody(
     onConnectDemo: () -> Unit,
     onDisconnect: () -> Unit,
     onUnhideAll: () -> Unit,
+    onToggleHardwareVolumeKeys: (Boolean) -> Unit,
 ) {
+    SettingsCard(title = "Remote Controls", icon = Icons.AutoMirrored.Filled.VolumeUp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Hardware Volume Buttons", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                Text(
+                    "Use your phone or tablet volume keys to control TV volume while connected",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = state.hardwareVolumeKeysEnabled,
+                onCheckedChange = onToggleHardwareVolumeKeys,
+            )
+        }
+    }
+
     SettingsCard(title = "Connected TV & Devices", icon = Icons.Default.Tv) {
         if (state.isDemoMode) {
             Row(

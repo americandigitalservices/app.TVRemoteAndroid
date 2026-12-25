@@ -1,6 +1,7 @@
 package com.americandigitalservices.danstvremote
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -24,5 +25,22 @@ class MainActivity : ComponentActivity() {
                 RemoteScreen(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val state = viewModel.uiState.value
+        if (state.hardwareVolumeKeysEnabled && state.connectedDevice != null) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    viewModel.sendCommand("volume_up")
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    viewModel.sendCommand("volume_down")
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }

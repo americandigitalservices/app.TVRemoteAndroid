@@ -5,11 +5,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -255,63 +257,205 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
             }
         }
 
-        // Tab switcher
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.06f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            tabs.forEach { tab ->
-                val isSelected = selectedTab == tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .background(if (isSelected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                        .clickable { selectedTab = tab }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tab.label,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.65f),
-                    )
-                }
-            }
-        }
+        // Adaptive body: 3-column tablet landscape, 2-column tablet portrait, tabbed phone
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val isWideTablet = maxWidth >= 840.dp
+            val isMediumTablet = maxWidth >= 600.dp && maxWidth < 840.dp
 
-        // Main tab body
-        Box(modifier = Modifier.weight(1f)) {
-            when (selectedTab) {
-                MainTab.REMOTE -> RemoteTabBody(
-                    state = state,
-                    showKeyboardBar = showKeyboardBar,
-                    keyboardText = keyboardText,
-                    onKeyboardTextChange = { keyboardText = it },
-                    onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
-                    onSendText = {
-                        viewModel.sendText(keyboardText)
-                        keyboardText = ""
-                    },
-                    onSeek = viewModel::seek,
-                    onCommand = ::fire,
-                )
-                MainTab.TV_CONTROLS -> ExtendedTvControlsBody(onCommand = ::fire)
-                MainTab.APPS -> AppsGridBody(
-                    apps = state.apps,
-                    searchQuery = appSearch,
-                    onSearchChange = { appSearch = it },
-                    onLaunch = { app ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.launchApp(app)
-                        selectedTab = MainTab.REMOTE
-                    },
-                )
+            when {
+                isWideTablet -> {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        DashboardPaneCard(
+                            title = "Remote",
+                            modifier = Modifier.weight(1.1f).fillMaxHeight(),
+                        ) {
+                            RemoteTabBody(
+                                state = state,
+                                showKeyboardBar = showKeyboardBar,
+                                keyboardText = keyboardText,
+                                onKeyboardTextChange = { keyboardText = it },
+                                onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                                onSendText = {
+                                    viewModel.sendText(keyboardText)
+                                    keyboardText = ""
+                                },
+                                onSeek = viewModel::seek,
+                                onCommand = ::fire,
+                            )
+                        }
+                        if (hasExtras) {
+                            DashboardPaneCard(
+                                title = "TV Controls",
+                                modifier = Modifier.weight(0.95f).fillMaxHeight(),
+                            ) {
+                                ExtendedTvControlsBody(onCommand = ::fire)
+                            }
+                        }
+                        DashboardPaneCard(
+                            title = "Apps",
+                            modifier = Modifier.weight(1.05f).fillMaxHeight(),
+                        ) {
+                            AppsGridBody(
+                                apps = state.apps,
+                                searchQuery = appSearch,
+                                onSearchChange = { appSearch = it },
+                                onLaunch = { app ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.launchApp(app)
+                                },
+                            )
+                        }
+                    }
+                }
+                isMediumTablet -> {
+                    var rightTab by remember { mutableStateOf(MainTab.APPS) }
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        DashboardPaneCard(
+                            title = "Remote",
+                            modifier = Modifier.weight(1.05f).fillMaxHeight(),
+                        ) {
+                            RemoteTabBody(
+                                state = state,
+                                showKeyboardBar = showKeyboardBar,
+                                keyboardText = keyboardText,
+                                onKeyboardTextChange = { keyboardText = it },
+                                onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                                onSendText = {
+                                    viewModel.sendText(keyboardText)
+                                    keyboardText = ""
+                                },
+                                onSeek = viewModel::seek,
+                                onCommand = ::fire,
+                            )
+                        }
+                        DashboardPaneCard(
+                            title = if (hasExtras) null else "Apps",
+                            modifier = Modifier.weight(0.95f).fillMaxHeight(),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (hasExtras) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.06f))
+                                            .padding(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        listOf(MainTab.TV_CONTROLS, MainTab.APPS).forEach { tab ->
+                                            val active = rightTab == tab
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(CircleShape)
+                                                    .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                                    .clickable { rightTab = tab }
+                                                    .padding(vertical = 7.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = if (tab == MainTab.TV_CONTROLS) "TV Controls" else "Apps",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (hasExtras && rightTab == MainTab.TV_CONTROLS) {
+                                        ExtendedTvControlsBody(onCommand = ::fire)
+                                    } else {
+                                        AppsGridBody(
+                                            apps = state.apps,
+                                            searchQuery = appSearch,
+                                            onSearchChange = { appSearch = it },
+                                            onLaunch = { app ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.launchApp(app)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // Phone tab switcher
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            tabs.forEach { tab ->
+                                val isSelected = selectedTab == tab
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                                        .clickable { selectedTab = tab }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.65f),
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f)) {
+                            when (selectedTab) {
+                                MainTab.REMOTE -> RemoteTabBody(
+                                    state = state,
+                                    showKeyboardBar = showKeyboardBar,
+                                    keyboardText = keyboardText,
+                                    onKeyboardTextChange = { keyboardText = it },
+                                    onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                                    onSendText = {
+                                        viewModel.sendText(keyboardText)
+                                        keyboardText = ""
+                                    },
+                                    onSeek = viewModel::seek,
+                                    onCommand = ::fire,
+                                )
+                                MainTab.TV_CONTROLS -> ExtendedTvControlsBody(onCommand = ::fire)
+                                MainTab.APPS -> AppsGridBody(
+                                    apps = state.apps,
+                                    searchQuery = appSearch,
+                                    onSearchChange = { appSearch = it },
+                                    onLaunch = { app ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.launchApp(app)
+                                        selectedTab = MainTab.REMOTE
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -384,6 +528,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                 onConnectDemo = viewModel::connectDemoTV,
                 onDisconnect = viewModel::disconnect,
                 onUnhideAll = viewModel::unhideAllDevices,
+                onToggleHardwareVolumeKeys = viewModel::setHardwareVolumeKeysEnabled,
                 onDismiss = { activeSettingsTab = null },
             )
         }
@@ -761,7 +906,7 @@ private fun AppsGridBody(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Adaptive(minSize = 86.dp),
                 contentPadding = PaddingValues(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -849,6 +994,34 @@ private fun PillButton(label: String, modifier: Modifier = Modifier, onClick: ()
         contentAlignment = Alignment.Center,
     ) {
         Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun DashboardPaneCard(
+    title: String?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.035f))
+            .border(1.dp, RemoteBorder, RoundedCornerShape(18.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            content()
+        }
     }
 }
 
