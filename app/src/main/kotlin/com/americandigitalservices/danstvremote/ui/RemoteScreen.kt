@@ -91,6 +91,8 @@ import com.americandigitalservices.danstvremote.ui.theme.RemoteBackground
 import com.americandigitalservices.danstvremote.ui.theme.RemoteBorder
 import com.americandigitalservices.danstvremote.ui.theme.RemoteSurface
 import com.americandigitalservices.danstvremote.ui.theme.RemoteSurfaceElevated
+import com.americandigitalservices.danstvremote.ui.theme.RemoteTextPrimary
+import com.americandigitalservices.danstvremote.ui.theme.RemoteTextSecondary
 
 private enum class MainTab(val label: String) {
     REMOTE("Remote"),
@@ -139,7 +141,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f))
+                    .background(RemoteSurfaceElevated)
+                    .border(1.dp, RemoteBorder, CircleShape)
                     .clickable { showDevicePicker = true }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -152,7 +155,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(if (state.connectedDevice != null) RemoteAccentGreen else Color(0xFFF59E0B)),
+                            .background(if (state.connectedDevice != null) RemoteAccentGreen else Color(0xFFFBBF24)),
                     )
                 }
                 Icon(
@@ -165,6 +168,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                     text = state.connectedDevice?.name ?: "Select TV",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
+                    color = RemoteTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -177,14 +181,15 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f))
+                    .background(RemoteSurfaceElevated)
+                    .border(1.dp, RemoteBorder, CircleShape)
                     .clickable { fire("turn_off") },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Default.PowerSettingsNew,
                     contentDescription = "Power",
-                    tint = if (state.connectedDevice != null) Color.White else Color.White.copy(alpha = 0.5f),
+                    tint = if (state.connectedDevice != null) RemoteTextPrimary else RemoteTextSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -197,14 +202,15 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(RemoteSurfaceElevated)
+                        .border(1.dp, RemoteBorder, CircleShape)
                         .clickable { showMenu = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreHoriz,
                         contentDescription = "More",
-                        tint = Color.White,
+                        tint = RemoteTextPrimary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -477,7 +483,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
         ModalBottomSheet(
             onDismissRequest = { showDevicePicker = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = RemoteBackground,
+            containerColor = Color(0xFF141822),
+            contentColor = RemoteTextPrimary,
         ) {
             DevicePickerSheetContent(
                 state = state,
@@ -503,7 +510,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.cancelPairing() },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = RemoteBackground,
+            containerColor = Color(0xFF141822),
+            contentColor = RemoteTextPrimary,
         ) {
             PairingSheetContent(
                 target = pairingTarget,
@@ -520,7 +528,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
         ModalBottomSheet(
             onDismissRequest = { activeSettingsTab = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = RemoteBackground,
+            containerColor = Color(0xFF141822),
+            contentColor = RemoteTextPrimary,
         ) {
             SettingsPanelSheetContent(
                 state = state,
@@ -562,10 +571,10 @@ private fun RemoteTabBody(
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF333642), Color(0xFF21232C)),
+                        listOf(Color(0xFF394052), Color(0xFF232836)),
                     )
                 )
-                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = 0.24f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             // Directional zones
@@ -578,7 +587,7 @@ private fun RemoteTabBody(
                     .clickable { onCommand("up") },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Up", tint = Color.White.copy(alpha = 0.78f))
+                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Up", tint = RemoteTextPrimary)
             }
             Box(
                 modifier = Modifier
@@ -589,7 +598,7 @@ private fun RemoteTabBody(
                     .clickable { onCommand("down") },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Down", tint = Color.White.copy(alpha = 0.78f))
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Down", tint = RemoteTextPrimary)
             }
             Box(
                 modifier = Modifier
@@ -600,7 +609,7 @@ private fun RemoteTabBody(
                     .clickable { onCommand("left") },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = Color.White.copy(alpha = 0.78f))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = RemoteTextPrimary)
             }
             Box(
                 modifier = Modifier
@@ -611,7 +620,7 @@ private fun RemoteTabBody(
                     .clickable { onCommand("right") },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Right", tint = Color.White.copy(alpha = 0.78f))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Right", tint = RemoteTextPrimary)
             }
 
             // Center Select dome
@@ -619,12 +628,12 @@ private fun RemoteTabBody(
                 modifier = Modifier
                     .size(96.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF151822))
-                    .border(1.5.dp, RemoteAccentCyan.copy(alpha = 0.55f), CircleShape)
+                    .background(Color(0xFF171C28))
+                    .border(2.dp, RemoteAccentCyan.copy(alpha = 0.80f), CircleShape)
                     .clickable { onCommand("select") },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("OK", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+                Text("OK", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RemoteTextPrimary)
             }
         }
 
@@ -845,10 +854,10 @@ private fun ExtendedTvControlsBody(onCommand: (String) -> Unit) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .height(36.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(color.copy(alpha = 0.28f))
-                        .border(1.dp, color.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .background(color.copy(alpha = 0.42f))
+                        .border(1.5.dp, color.copy(alpha = 0.88f), RoundedCornerShape(10.dp))
                         .clickable { onCommand(cmd) },
                 )
             }
@@ -966,19 +975,19 @@ private fun RemoteActionTile(
         modifier = modifier
             .height(58.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (highlighted) RemoteAccentCyan.copy(alpha = 0.22f) else RemoteSurface)
+            .background(if (highlighted) RemoteAccentCyan.copy(alpha = 0.28f) else RemoteSurfaceElevated)
             .border(
                 1.dp,
-                if (highlighted) RemoteAccentCyan.copy(alpha = 0.6f) else RemoteBorder,
+                if (highlighted) RemoteAccentCyan.copy(alpha = 0.80f) else RemoteBorder,
                 RoundedCornerShape(14.dp),
             )
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, contentDescription = label, tint = RemoteTextPrimary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = RemoteTextSecondary)
     }
 }
 
@@ -986,14 +995,14 @@ private fun RemoteActionTile(
 private fun PillButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(RemoteSurface)
+            .background(RemoteSurfaceElevated)
             .border(1.dp, RemoteBorder, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RemoteTextPrimary)
     }
 }
 
@@ -1006,7 +1015,7 @@ private fun DashboardPaneCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.035f))
+            .background(Color(0xFF151923))
             .border(1.dp, RemoteBorder, RoundedCornerShape(18.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1014,9 +1023,9 @@ private fun DashboardPaneCard(
         if (!title.isNullOrBlank()) {
             Text(
                 text = title,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = RemoteTextSecondary,
             )
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
