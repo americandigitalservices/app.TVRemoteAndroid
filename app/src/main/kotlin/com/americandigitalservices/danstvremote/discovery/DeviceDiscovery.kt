@@ -5,6 +5,14 @@ import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import com.americandigitalservices.danstvremote.model.TVPlatform
 import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvClient
+import com.americandigitalservices.danstvremote.protocol.apple.CompanionClient
+import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaDiscovery
+import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
+import com.americandigitalservices.danstvremote.protocol.brands.PhilipsTvClient
+import com.americandigitalservices.danstvremote.protocol.brands.SharpAquosClient
+import com.americandigitalservices.danstvremote.protocol.brands.SonyBraviaClient
+import com.americandigitalservices.danstvremote.protocol.brands.VestelTvClient
+import com.americandigitalservices.danstvremote.protocol.brands.VizioTvClient
 import com.americandigitalservices.danstvremote.protocol.common.OkHttpLanClient
 import com.americandigitalservices.danstvremote.protocol.firetv.FireTvClient
 import com.americandigitalservices.danstvremote.protocol.lg.LgTvClient
@@ -43,8 +51,20 @@ data class DiscoveredEndpoint(
 )
 
 object DeviceDiscovery {
-    private val sweepPorts = listOf(8060, 8001, 3001, 3000, 8080, 8009, 6466, 5555)
-    private val extraExplicitPorts = listOf(60000, 55000, 8008)
+    private val sweepPorts = listOf(
+        8060, // Roku ECP
+        8001, // Samsung Tizen / H-J info
+        7000, // Apple TV AirPlay /info
+        3001, 3000, // LG webOS
+        8080, 8009, // Fire TV native / DIAL
+        6466, // Android / Google TV
+        7345, // Vizio SmartCast
+        1925, 1926, // Philips JointSpace
+        55000, // Panasonic VIERA / Legacy Samsung
+        56789, // Vestel Smart Center
+        5555, // ADB (verified via CNXN handshake)
+    )
+    private val extraExplicitPorts = listOf(49153, 80, 9000, 60000, 10002, 8008)
 
     fun localPrivateSubnetPrefixes(context: Context): Set<String> {
         val prefixes = linkedSetOf<String>()
@@ -163,17 +183,33 @@ object DeviceDiscovery {
     ): List<DiscoveredEndpoint> = coroutineScope {
         val timeout = if (explicit) 2_400L else 1_600L
 
+        val appleJob = if (7000 in openPorts || 49153 in openPorts) async { probeAppleTv(host, timeout) } else null
         val rokuJob = if (8060 in openPorts) async { probeRoku(host, timeout) } else null
         val samsungJob = if (8001 in openPorts) async { probeSamsung(host, timeout) } else null
         val lgJob = if (3001 in verifiedPorts || 3000 in verifiedPorts || ssdpLocations.isNotEmpty()) {
             async { probeLg(host, verifiedPorts, ssdpLocations, timeout) }
         } else null
         val androidJob = if (6466 in openPorts) async { probeAndroidTv(host, timeout.toInt()) } else null
+        val vizioJob = if (7345 in openPorts || 9000 in openPorts) async { probeVizio(host, timeout) } else null
+        val sonyJob = if (80 in openPorts || ssdpLocations.isNotEmpty()) async { probeSony(host, timeout) } else null
+        val philipsJob = if (1925 in openPorts || 1926 in openPorts) async { probePhilips(host, timeout) } else null
+        val panasonicJob = if (55000 in openPorts) async { probePanasonic(host, timeout) } else null
+        val vestelJob = if (56789 in openPorts) async { probeVestel(host, timeout) } else null
+        val sharpJob = if (10002 in openPorts) async { probeSharp(host, timeout.toInt()) } else null
+        val hisenseJob = if (ssdpLocations.isNotEmpty()) async { probeHisense(host, ssdpLocations, timeout) } else null
 
         val found = mutableListOf<DiscoveredEndpoint>()
+        appleJob?.await()?.let { found.add(it) }
         rokuJob?.await()?.let { found.add(it) }
         samsungJob?.await()?.let { found.add(it) }
         androidJob?.await()?.let { found.add(it) }
+        vizioJob?.await()?.let { found.add(it) }
+        sonyJob?.await()?.let { found.add(it) }
+        philipsJob?.await()?.let { found.add(it) }
+        panasonicJob?.await()?.let { found.add(it) }
+        vestelJob?.await()?.let { found.add(it) }
+        sharpJob?.await()?.let { found.add(it) }
+        hisenseJob?.await()?.let { found.add(it) }
         lgJob?.await()?.let { lg ->
             if (!lg.deviceId.startsWith("lg-") || found.isEmpty()) {
                 found.add(lg)
@@ -289,6 +325,125 @@ object DeviceDiscovery {
             servicePort = info.remotePort,
             adbAvailable = info.adbAvailable,
         )
+    }
+
+    private suspend fun probeAppleTv(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = CompanionClient.probeDeviceInfo(host, 7000, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.APPLE_TV,
+            model = info.model,
+            os = info.osVersion,
+            deviceId = info.deviceId,
+            companionPort = 49153,
+            airplayPort = 7000,
+        )
+    }
+
+    private suspend fun probeVizio(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = VizioTvClient.probeDeviceInfo(host, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.VIZIO,
+            model = info.modelName,
+            os = "SmartCast",
+            deviceId = info.id,
+            servicePort = info.port,
+        )
+    }
+
+    private suspend fun probeSony(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = SonyBraviaClient.probeDeviceInfo(host, 80, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.SONY,
+            model = info.model,
+            os = "Bravia",
+            deviceId = info.id,
+            servicePort = 80,
+            macAddress = info.macAddress,
+        )
+    }
+
+    private suspend fun probePhilips(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = PhilipsTvClient.probeDeviceInfo(host, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.PHILIPS,
+            model = info.model,
+            os = info.os,
+            deviceId = info.id,
+            servicePort = info.port,
+        )
+    }
+
+    private suspend fun probePanasonic(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = PanasonicVieraClient.probeDeviceInfo(host, 55000, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.PANASONIC,
+            model = info.model,
+            os = info.os,
+            deviceId = info.id,
+            servicePort = info.port,
+        )
+    }
+
+    private suspend fun probeVestel(host: String, timeoutMs: Long): DiscoveredEndpoint? {
+        val info = VestelTvClient.probeDeviceInfo(host, 56789, timeoutMs) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.VESTEL,
+            model = info.model,
+            os = "Smart Center",
+            deviceId = info.id,
+            servicePort = info.port,
+        )
+    }
+
+    private suspend fun probeSharp(host: String, timeoutMs: Int): DiscoveredEndpoint? {
+        val info = SharpAquosClient.probeDeviceInfo(host, 10002, timeoutMs.coerceAtMost(1_200)) ?: return null
+        return DiscoveredEndpoint(
+            name = info.name,
+            host = host,
+            platform = TVPlatform.SHARP,
+            model = info.model,
+            os = "Aquos",
+            deviceId = info.id,
+            servicePort = info.port,
+        )
+    }
+
+    private suspend fun probeHisense(
+        host: String,
+        ssdpLocations: Set<String>,
+        timeoutMs: Long,
+    ): DiscoveredEndpoint? {
+        val client = OkHttpLanClient.probeClient(timeoutMs)
+        for (loc in ssdpLocations) {
+            val xml = runCatching {
+                client.newCall(Request.Builder().url(loc).get().build()).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() else null
+                }
+            }.getOrNull() ?: continue
+            val info = HisenseVidaaDiscovery.parseSsdpDescriptionXml(xml, host) ?: continue
+            return DiscoveredEndpoint(
+                name = info.name,
+                host = host,
+                platform = TVPlatform.HISENSE,
+                model = info.model,
+                os = "VIDAA",
+                deviceId = info.id,
+                servicePort = info.port,
+            )
+        }
+        return null
     }
 
     private suspend fun sweepSubnets(

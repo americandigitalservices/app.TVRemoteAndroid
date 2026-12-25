@@ -72,13 +72,16 @@ fun PairingSheetContent(
         )
 
         if (target.requiresPinInput) {
+            val isTextEntry = target == PairingTarget.SONY_PSK
             OutlinedTextField(
                 value = pin,
-                onValueChange = { if (it.length <= 8) pin = it },
+                onValueChange = { if (it.length <= if (isTextEntry) 32 else 8) pin = it },
                 placeholder = { Text(target.pinPlaceholder) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.width(160.dp),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (isTextEntry) KeyboardType.Text else KeyboardType.Number,
+                ),
+                modifier = Modifier.width(if (isTextEntry) 220.dp else 160.dp),
             )
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -106,9 +109,10 @@ fun PairingSheetContent(
                 Text("Cancel")
             }
             if (target.requiresPinInput) {
+                val minLen = if (target == PairingTarget.SONY_PSK) 1 else 4
                 Button(
                     onClick = { onSubmitPin(pin) },
-                    enabled = pin.trim().length >= 4 && !isSubmitting,
+                    enabled = pin.trim().length >= minLen && !isSubmitting,
                 ) {
                     Text(if (isSubmitting) "Verifying..." else "Pair")
                 }

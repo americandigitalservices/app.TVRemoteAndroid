@@ -14,11 +14,19 @@ import com.americandigitalservices.danstvremote.model.TVDevice
 import com.americandigitalservices.danstvremote.model.TVDeviceGroup
 import com.americandigitalservices.danstvremote.model.TVPlatform
 import com.americandigitalservices.danstvremote.protocol.androidtv.AndroidTvClient
+import com.americandigitalservices.danstvremote.protocol.apple.CompanionClient
+import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
+import com.americandigitalservices.danstvremote.protocol.brands.PhilipsTvClient
+import com.americandigitalservices.danstvremote.protocol.brands.SharpAquosClient
+import com.americandigitalservices.danstvremote.protocol.brands.SonyBraviaClient
+import com.americandigitalservices.danstvremote.protocol.brands.VestelTvClient
+import com.americandigitalservices.danstvremote.protocol.brands.VizioTvClient
 import com.americandigitalservices.danstvremote.protocol.common.AdbAuthorizationPendingException
 import com.americandigitalservices.danstvremote.protocol.common.WakeOnLan
 import com.americandigitalservices.danstvremote.protocol.firetv.FireTvClient
 import com.americandigitalservices.danstvremote.protocol.lg.LgTvClient
 import com.americandigitalservices.danstvremote.protocol.roku.RokuTvClient
+import com.americandigitalservices.danstvremote.protocol.samsung.SamsungEncryptedClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungLegacyClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
 import com.americandigitalservices.danstvremote.storage.CredentialStore
@@ -38,10 +46,22 @@ enum class PairingTarget(
     val requiresPinInput: Boolean,
     val pinPlaceholder: String = "0000",
 ) {
+    APPLE_TV_PIN(
+        title = "Pair Apple TV",
+        subtitle = "Enter the 4-digit PIN displayed on your Apple TV screen.",
+        requiresPinInput = true,
+        pinPlaceholder = "0000",
+    ),
     SAMSUNG_ALLOW(
         title = "Allow on Samsung TV",
         subtitle = "Select \"Allow\" on your Samsung TV screen using the TV remote. Your token saves automatically.",
         requiresPinInput = false,
+    ),
+    SAMSUNG_PIN(
+        title = "Pair Samsung Smart TV",
+        subtitle = "Enter the 4-digit SmartView PIN displayed on your Samsung TV screen.",
+        requiresPinInput = true,
+        pinPlaceholder = "0000",
     ),
     LG_ACCEPT(
         title = "Accept on LG webOS TV",
@@ -64,6 +84,18 @@ enum class PairingTarget(
         subtitle = "Check \"Always allow\" and select OK on your Google TV screen.",
         requiresPinInput = false,
     ),
+    VIZIO_PIN(
+        title = "Pair Vizio SmartCast TV",
+        subtitle = "Enter the 4-digit PIN shown at the top of your Vizio TV screen.",
+        requiresPinInput = true,
+        pinPlaceholder = "0000",
+    ),
+    SONY_PSK(
+        title = "Sony Bravia Pre-Shared Key",
+        subtitle = "Enter your TV's IP Control Pre-Shared Key (Settings → Network → Home Network → IP Control).",
+        requiresPinInput = true,
+        pinPlaceholder = "0000",
+    ),
 }
 
 data class RemoteUiState(
@@ -76,6 +108,7 @@ data class RemoteUiState(
     val nowPlaying: NowPlayingInfo? = null,
     val apps: List<TVApp> = emptyList(),
     val isDemoMode: Boolean = false,
+    val hardwareVolumeKeysEnabled: Boolean = true,
     val pairingDevice: TVDevice? = null,
     val pairingTarget: PairingTarget? = null,
     val isSubmittingPin: Boolean = false,
@@ -106,6 +139,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         const val DEMO_DEVICE_ID = "demo-virtual-tv"
         private const val PREFS_NAME = "danstvremote_prefs"
         private const val KEY_LAST_DEVICE_ID = "lastConnectedDeviceId"
+        private const val KEY_HARDWARE_VOLUME_KEYS = "hardwareVolumeKeysEnabled"
 
         val demoAppsList = listOf(
             TVApp(id = "com.netflix.Netflix", name = "Netflix"),
@@ -128,20 +162,34 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var demoMuted = false
 
     // Active platform clients
+    private var companionClient: CompanionClient? = null
     private var rokuClient: RokuTvClient? = null
     private var samsungClient: SamsungTvClient? = null
+    private var samsungEncryptedClient: SamsungEncryptedClient? = null
     private var samsungLegacyClient: SamsungLegacyClient? = null
     private var lgClient: LgTvClient? = null
     private var fireTvClient: FireTvClient? = null
     private var androidTvClient: AndroidTvClient? = null
+    private var vizioClient: VizioTvClient? = null
+    private var sonyClient: SonyBraviaClient? = null
+    private var philipsClient: PhilipsTvClient? = null
+    private var panasonicClient: PanasonicVieraClient? = null
+    private var vestelClient: VestelTvClient? = null
+    private var sharpClient: SharpAquosClient? = null
 
-    // Pairing client
+    // Pairing clients
+    private var pairingAppleClient: CompanionClient? = null
+    private var pairingSamsungEncryptedClient: SamsungEncryptedClient? = null
     private var pairingFireClient: FireTvClient? = null
+    private var pairingVizioClient: VizioTvClient? = null
     private var pairingJob: Job? = null
     private var nowPlayingJob: Job? = null
 
     private val _uiState = MutableStateFlow(
-        RemoteUiState(hiddenDeviceCount = store.hiddenDeviceIds.size)
+        RemoteUiState(
+            hiddenDeviceCount = store.hiddenDeviceIds.size,
+            hardwareVolumeKeysEnabled = prefs.getBoolean(KEY_HARDWARE_VOLUME_KEYS, true),
+        )
     )
     val uiState: StateFlow<RemoteUiState> = _uiState.asStateFlow()
 
@@ -273,11 +321,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 companionPort = ep.companionPort,
                 airplayPort = ep.airplayPort,
                 servicePort = ep.servicePort,
-                macAddress = ep.macAddress ?: stored?.samsungMac ?: stored?.fireTVMac ?: stored?.lgMac,
+                macAddress = ep.macAddress
+                    ?: stored?.samsungMac ?: stored?.fireTVMac ?: stored?.lgMac
+                    ?: stored?.sonyMac ?: stored?.philipsMac ?: stored?.panasonicMac
+                    ?: stored?.vestelMac ?: stored?.hisenseMac,
+                companionPaired = stored?.companion != null,
                 samsungTokenSaved = stored?.samsungToken != null,
                 fireTVTokenSaved = stored?.fireTVClientToken != null,
                 lgClientKeySaved = stored?.lgClientKey != null,
                 androidTVPaired = stored?.androidTVPaired == true,
+                vizioTokenSaved = stored?.vizioAuthToken != null,
+                sonyPaired = stored?.sonyPSK != null || stored?.sonyCookie != null,
+                hisensePaired = stored?.hisenseClientId != null,
+                philipsPaired = stored?.philipsUsername != null,
+                panasonicPaired = stored?.panasonicAppId != null,
+                sharpPaired = stored?.sharpUsername != null,
                 adbAvailable = ep.adbAvailable,
                 fireTVUseADB = defaultFireAdb || ep.platform == TVPlatform.ANDROID_TV,
                 connected = activeId == ep.deviceId,
@@ -307,19 +365,31 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         connect(device)
     }
 
+    fun setHardwareVolumeKeysEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HARDWARE_VOLUME_KEYS, enabled).apply()
+        _uiState.update { it.copy(hardwareVolumeKeysEnabled = enabled) }
+    }
+
     // MARK: - Connect & Pairing
 
     fun connect(device: TVDevice) {
         viewModelScope.launch {
             _uiState.update { it.copy(errorMessage = null) }
             when (device.platform) {
+                TVPlatform.APPLE_TV -> connectAppleTv(device)
                 TVPlatform.ROKU -> connectRoku(device)
                 TVPlatform.SAMSUNG -> connectSamsung(device)
                 TVPlatform.LG -> connectLg(device)
                 TVPlatform.FIRE_TV -> connectFireTv(device)
                 TVPlatform.ANDROID_TV -> connectAndroidTv(device)
-                else -> _uiState.update {
-                    it.copy(statusMessage = "${device.platform.displayName} support arrives in Milestone 2/3")
+                TVPlatform.VIZIO -> connectVizio(device)
+                TVPlatform.SONY -> connectSony(device)
+                TVPlatform.PHILIPS -> connectPhilips(device)
+                TVPlatform.PANASONIC -> connectPanasonic(device)
+                TVPlatform.VESTEL -> connectVestel(device)
+                TVPlatform.SHARP -> connectSharp(device)
+                TVPlatform.HISENSE -> _uiState.update {
+                    it.copy(statusMessage = "Hisense VIDAA discovered — enable remote control in TV settings")
                 }
             }
         }
@@ -327,15 +397,66 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startPairing(device: TVDevice) {
         when (device.platform) {
-            TVPlatform.ROKU -> connect(device)
-            TVPlatform.SAMSUNG -> startSamsungAllowPairing(device)
+            TVPlatform.APPLE_TV -> startAppleTvPinPairing(device)
+            TVPlatform.ROKU, TVPlatform.VESTEL, TVPlatform.PANASONIC, TVPlatform.SHARP -> connect(device)
+            TVPlatform.SAMSUNG -> {
+                if (device.servicePort == 8000) startSamsungEncryptedPinPairing(device)
+                else startSamsungAllowPairing(device)
+            }
             TVPlatform.LG -> startLgAcceptPairing(device)
             TVPlatform.FIRE_TV -> {
                 if (device.fireTVUseADB) connect(device) else startFireTvPinPairing(device)
             }
             TVPlatform.ANDROID_TV -> connect(device)
-            else -> _uiState.update {
-                it.copy(statusMessage = "${device.platform.displayName} pairing arrives in Milestone 2/3")
+            TVPlatform.VIZIO -> startVizioPinPairing(device)
+            TVPlatform.SONY -> startSonyPskPairing(device)
+            TVPlatform.PHILIPS -> connect(device)
+            TVPlatform.HISENSE -> _uiState.update {
+                it.copy(statusMessage = "Hisense VIDAA pairing requires TV PIN support")
+            }
+        }
+    }
+
+    private suspend fun connectAppleTv(device: TVDevice) {
+        val creds = store.credentials(device.id)?.companion
+        if (creds == null) {
+            startAppleTvPinPairing(device)
+            return
+        }
+        disconnectInternal()
+        _uiState.update { it.copy(isConnecting = true, statusMessage = "Connecting to ${device.name}...") }
+        val client = CompanionClient(device.address, device.companionPort.takeIf { it > 0 } ?: 49153)
+        try {
+            client.connect(creds)
+            companionClient = client
+            finalizeConnection(device, "Connected to ${device.name}")
+            refreshApps(device)
+        } catch (e: Exception) {
+            client.disconnect()
+            _uiState.update { it.copy(isConnecting = false, errorMessage = e.message ?: "Apple TV connect failed") }
+        }
+    }
+
+    private fun startAppleTvPinPairing(device: TVDevice) {
+        cancelPairing()
+        _uiState.update {
+            it.copy(pairingDevice = device, pairingTarget = PairingTarget.APPLE_TV_PIN, errorMessage = null)
+        }
+        pairingJob = viewModelScope.launch {
+            val client = CompanionClient(device.address, device.companionPort.takeIf { it > 0 } ?: 49153)
+            pairingAppleClient = client
+            try {
+                client.startPairing()
+            } catch (e: Exception) {
+                client.disconnect()
+                pairingAppleClient = null
+                _uiState.update {
+                    it.copy(
+                        pairingDevice = null,
+                        pairingTarget = null,
+                        errorMessage = e.message ?: "Could not start Apple TV pairing",
+                    )
+                }
             }
         }
     }
@@ -365,6 +486,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val token = stored?.samsungToken
+        if (device.servicePort == 8000 || SamsungEncryptedClient.isEncryptedToken(token)) {
+            val decoded = SamsungEncryptedClient.decodeStoredCredential(token)
+            if (decoded == null) {
+                startSamsungEncryptedPinPairing(device)
+                return
+            }
+            disconnectInternal()
+            _uiState.update { it.copy(isConnecting = true, statusMessage = "Connecting to ${device.name}...") }
+            val client = SamsungEncryptedClient(device.address)
+            try {
+                client.connect(decoded.first, decoded.second)
+                samsungEncryptedClient = client
+                finalizeConnection(device, "Connected to ${device.name}")
+                _uiState.update { it.copy(apps = SamsungTvClient.curatedApps) }
+            } catch (e: Exception) {
+                client.disconnect()
+                _uiState.update { it.copy(isConnecting = false, errorMessage = e.message ?: "Samsung H/J connect failed") }
+            }
+            return
+        }
         if (token == null) {
             startSamsungAllowPairing(device)
             return
@@ -389,6 +530,29 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(apps = SamsungTvClient.curatedApps) }
         } catch (e: Exception) {
             _uiState.update { it.copy(isConnecting = false, errorMessage = e.message ?: "Samsung connect failed") }
+        }
+    }
+
+    private fun startSamsungEncryptedPinPairing(device: TVDevice) {
+        cancelPairing()
+        _uiState.update {
+            it.copy(pairingDevice = device, pairingTarget = PairingTarget.SAMSUNG_PIN, errorMessage = null)
+        }
+        pairingJob = viewModelScope.launch {
+            val client = SamsungEncryptedClient(device.address)
+            pairingSamsungEncryptedClient = client
+            try {
+                client.startPairing()
+            } catch (e: Exception) {
+                pairingSamsungEncryptedClient = null
+                _uiState.update {
+                    it.copy(
+                        pairingDevice = null,
+                        pairingTarget = null,
+                        errorMessage = e.message ?: "Could not open PIN screen on Samsung TV",
+                    )
+                }
+            }
         }
     }
 
@@ -556,12 +720,48 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val device = _uiState.value.pairingDevice ?: return
         val target = _uiState.value.pairingTarget ?: return
         val cleaned = pin.trim()
-        if (cleaned.length < 4) return
+        val minLen = if (target == PairingTarget.SONY_PSK) 1 else 4
+        if (cleaned.length < minLen) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingPin = true, errorMessage = null) }
             try {
                 when (target) {
+                    PairingTarget.APPLE_TV_PIN -> {
+                        val client = pairingAppleClient
+                            ?: CompanionClient(device.address, device.companionPort.takeIf { it > 0 } ?: 49153)
+                        val creds = client.finishPairing(cleaned)
+                        store.setCredentials(
+                            (store.credentials(device.id) ?: StoredDeviceCredentials()).copy(
+                                platform = TVPlatform.APPLE_TV,
+                                companion = creds,
+                            ),
+                            device.id,
+                        )
+                        pairingAppleClient = null
+                        _uiState.update { it.copy(isSubmittingPin = false, pairingDevice = null, pairingTarget = null) }
+                        connectAppleTv(device)
+                    }
+                    PairingTarget.SAMSUNG_PIN -> {
+                        val client = pairingSamsungEncryptedClient ?: SamsungEncryptedClient(device.address)
+                        val (sid, ctxKey) = client.finishPairing(cleaned)
+                        val encoded = SamsungEncryptedClient.encodeStoredCredential(sid, ctxKey)
+                        store.setCredentials(
+                            (store.credentials(device.id) ?: StoredDeviceCredentials()).copy(
+                                platform = TVPlatform.SAMSUNG,
+                                samsungToken = encoded,
+                                samsungMac = device.macAddress,
+                            ),
+                            device.id,
+                        )
+                        pairingSamsungEncryptedClient = null
+                        _uiState.update { it.copy(isSubmittingPin = false, pairingDevice = null, pairingTarget = null) }
+                        disconnectInternal()
+                        client.connect(sid, ctxKey)
+                        samsungEncryptedClient = client
+                        finalizeConnection(device, "Connected to ${device.name}")
+                        _uiState.update { it.copy(apps = SamsungTvClient.curatedApps) }
+                    }
                     PairingTarget.FIRE_TV_PIN -> {
                         val client = pairingFireClient ?: FireTvClient(device.address, keyDir = configDir)
                         val token = client.finishNativePairing(cleaned)
@@ -581,6 +781,34 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         finalizeConnection(device, "Connected to ${device.name}")
                         refreshApps(device)
                     }
+                    PairingTarget.VIZIO_PIN -> {
+                        val client = pairingVizioClient ?: VizioTvClient(device.address, device.servicePort.takeIf { it > 0 } ?: 7345)
+                        val authTok = client.finishPairing(cleaned)
+                        store.setCredentials(
+                            (store.credentials(device.id) ?: StoredDeviceCredentials()).copy(
+                                platform = TVPlatform.VIZIO,
+                                vizioAuthToken = authTok,
+                            ),
+                            device.id,
+                        )
+                        pairingVizioClient = null
+                        _uiState.update { it.copy(isSubmittingPin = false, pairingDevice = null, pairingTarget = null) }
+                        disconnectInternal()
+                        vizioClient = client
+                        finalizeConnection(device, "Connected to ${device.name}")
+                    }
+                    PairingTarget.SONY_PSK -> {
+                        store.setCredentials(
+                            (store.credentials(device.id) ?: StoredDeviceCredentials()).copy(
+                                platform = TVPlatform.SONY,
+                                sonyPSK = cleaned,
+                                sonyMac = device.macAddress,
+                            ),
+                            device.id,
+                        )
+                        _uiState.update { it.copy(isSubmittingPin = false, pairingDevice = null, pairingTarget = null) }
+                        connectSony(device)
+                    }
                     else -> _uiState.update { it.copy(isSubmittingPin = false) }
                 }
             } catch (e: Exception) {
@@ -592,9 +820,94 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun cancelPairing() {
         pairingJob?.cancel()
         pairingJob = null
+        pairingAppleClient?.disconnect()
+        pairingAppleClient = null
+        pairingSamsungEncryptedClient?.let { client ->
+            viewModelScope.launch { client.closePinPage() }
+            client.disconnect()
+        }
+        pairingSamsungEncryptedClient = null
         pairingFireClient?.disconnect()
         pairingFireClient = null
+        pairingVizioClient = null
         _uiState.update { it.copy(pairingDevice = null, pairingTarget = null, isSubmittingPin = false) }
+    }
+
+    private suspend fun connectVizio(device: TVDevice) {
+        val tok = store.credentials(device.id)?.vizioAuthToken
+        if (tok == null) {
+            startVizioPinPairing(device)
+            return
+        }
+        disconnectInternal()
+        val client = VizioTvClient(device.address, device.servicePort.takeIf { it > 0 } ?: 7345)
+        client.setAuthToken(tok)
+        vizioClient = client
+        finalizeConnection(device, "Connected to ${device.name}")
+    }
+
+    private fun startVizioPinPairing(device: TVDevice) {
+        cancelPairing()
+        _uiState.update {
+            it.copy(pairingDevice = device, pairingTarget = PairingTarget.VIZIO_PIN, errorMessage = null)
+        }
+        pairingJob = viewModelScope.launch {
+            val client = VizioTvClient(device.address, device.servicePort.takeIf { it > 0 } ?: 7345)
+            pairingVizioClient = client
+            try {
+                client.startPairing()
+            } catch (e: Exception) {
+                pairingVizioClient = null
+                _uiState.update {
+                    it.copy(pairingDevice = null, pairingTarget = null, errorMessage = e.message ?: "Vizio pairing failed")
+                }
+            }
+        }
+    }
+
+    private fun connectSony(device: TVDevice) {
+        val psk = store.credentials(device.id)?.sonyPSK
+        if (psk == null) {
+            startSonyPskPairing(device)
+            return
+        }
+        disconnectInternal()
+        val client = SonyBraviaClient(device.address, device.servicePort.takeIf { it > 0 } ?: 80)
+        client.configureAuth(psk)
+        sonyClient = client
+        finalizeConnection(device, "Connected to ${device.name}")
+    }
+
+    private fun startSonyPskPairing(device: TVDevice) {
+        cancelPairing()
+        _uiState.update {
+            it.copy(pairingDevice = device, pairingTarget = PairingTarget.SONY_PSK, errorMessage = null)
+        }
+    }
+
+    private fun connectPhilips(device: TVDevice) {
+        disconnectInternal()
+        val port = device.servicePort.takeIf { it > 0 } ?: 1925
+        philipsClient = PhilipsTvClient(device.address, port, apiVersion = if (port == 1926) 6 else 1)
+        finalizeConnection(device, "Connected to ${device.name}")
+    }
+
+    private fun connectPanasonic(device: TVDevice) {
+        disconnectInternal()
+        panasonicClient = PanasonicVieraClient(device.address, device.servicePort.takeIf { it > 0 } ?: 55000)
+        finalizeConnection(device, "Connected to ${device.name}")
+    }
+
+    private fun connectVestel(device: TVDevice) {
+        disconnectInternal()
+        vestelClient = VestelTvClient(device.address, device.servicePort.takeIf { it > 0 } ?: 56789)
+        finalizeConnection(device, "Connected to ${device.name}")
+    }
+
+    private fun connectSharp(device: TVDevice) {
+        disconnectInternal()
+        sharpClient = SharpAquosClient(device.address, device.servicePort.takeIf { it > 0 } ?: 10002)
+        finalizeConnection(device, "Connected to ${device.name}")
     }
 
     private suspend fun connectAndroidTv(device: TVDevice) {
@@ -656,6 +969,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private fun refreshApps(device: TVDevice) {
         viewModelScope.launch {
             val list = when (device.platform) {
+                TVPlatform.APPLE_TV -> companionClient?.fetchApps().orEmpty()
                 TVPlatform.ROKU -> rokuClient?.fetchApps().orEmpty()
                 TVPlatform.LG -> lgClient?.fetchApps().orEmpty()
                 TVPlatform.FIRE_TV -> fireTvClient?.fetchApps().orEmpty()
@@ -740,12 +1054,20 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun disconnectClients() {
+        companionClient?.disconnect(); companionClient = null
         rokuClient?.disconnect(); rokuClient = null
         samsungClient?.disconnect(); samsungClient = null
+        samsungEncryptedClient?.disconnect(); samsungEncryptedClient = null
         samsungLegacyClient = null
         lgClient?.disconnect(); lgClient = null
         fireTvClient?.disconnect(); fireTvClient = null
         androidTvClient?.disconnect(); androidTvClient = null
+        vizioClient = null
+        sonyClient = null
+        philipsClient = null
+        panasonicClient = null
+        vestelClient = null
+        sharpClient = null
     }
 
     // MARK: - Commands
@@ -767,15 +1089,25 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.update { it.copy(statusMessage = "Sent Wake-on-LAN to ${dev.name}") }
                 }
                 when (dev.platform) {
+                    TVPlatform.APPLE_TV -> companionClient?.sendCommand(action)
                     TVPlatform.ROKU -> rokuClient?.sendCommand(action)
                     TVPlatform.SAMSUNG -> {
-                        if (dev.servicePort == 55000) samsungLegacyClient?.sendCommand(action)
-                        else samsungClient?.sendCommand(action)
+                        when {
+                            dev.servicePort == 55000 -> samsungLegacyClient?.sendCommand(action)
+                            samsungEncryptedClient != null -> samsungEncryptedClient?.sendCommand(action)
+                            else -> samsungClient?.sendCommand(action)
+                        }
                     }
                     TVPlatform.LG -> lgClient?.sendCommand(action)
                     TVPlatform.FIRE_TV -> fireTvClient?.sendCommand(action)
                     TVPlatform.ANDROID_TV -> androidTvClient?.sendCommand(action)
-                    else -> Unit
+                    TVPlatform.VIZIO -> vizioClient?.sendCommand(action)
+                    TVPlatform.SONY -> sonyClient?.sendCommand(action)
+                    TVPlatform.PHILIPS -> philipsClient?.sendCommand(action)
+                    TVPlatform.PANASONIC -> panasonicClient?.sendCommand(action)
+                    TVPlatform.VESTEL -> vestelClient?.sendCommand(action)
+                    TVPlatform.SHARP -> sharpClient?.sendCommand(action)
+                    TVPlatform.HISENSE -> Unit
                 }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = e.message ?: "Command failed") }
@@ -859,6 +1191,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             try {
                 when (dev.platform) {
+                    TVPlatform.APPLE_TV -> companionClient?.launchApp(app.id)
                     TVPlatform.ROKU -> rokuClient?.launchApp(app.id)
                     TVPlatform.SAMSUNG -> samsungClient?.launchApp(app.id)
                     TVPlatform.LG -> lgClient?.launchApp(app.id)
@@ -925,10 +1258,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             dev.copy(
                 name = custom ?: dev.originalName,
                 isCustomName = custom != null,
+                companionPaired = stored?.companion != null,
                 samsungTokenSaved = stored?.samsungToken != null,
                 fireTVTokenSaved = stored?.fireTVClientToken != null,
                 lgClientKeySaved = stored?.lgClientKey != null,
                 androidTVPaired = stored?.androidTVPaired == true,
+                vizioTokenSaved = stored?.vizioAuthToken != null,
+                sonyPaired = stored?.sonyPSK != null || stored?.sonyCookie != null,
+                hisensePaired = stored?.hisenseClientId != null,
+                philipsPaired = stored?.philipsUsername != null,
+                panasonicPaired = stored?.panasonicAppId != null,
+                sharpPaired = stored?.sharpUsername != null,
                 fireTVUseADB = stored?.fireTVUseADB ?: dev.fireTVUseADB,
                 connected = activeId == dev.id,
             )

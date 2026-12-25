@@ -1,5 +1,12 @@
 package com.americandigitalservices.danstvremote
 
+import com.americandigitalservices.danstvremote.protocol.brands.HisenseVidaaDiscovery
+import com.americandigitalservices.danstvremote.protocol.brands.PanasonicVieraClient
+import com.americandigitalservices.danstvremote.protocol.brands.PhilipsTvClient
+import com.americandigitalservices.danstvremote.protocol.brands.SharpAquosClient
+import com.americandigitalservices.danstvremote.protocol.brands.SonyBraviaClient
+import com.americandigitalservices.danstvremote.protocol.brands.VestelTvClient
+import com.americandigitalservices.danstvremote.protocol.brands.VizioTvClient
 import com.americandigitalservices.danstvremote.protocol.common.AdbClient
 import com.americandigitalservices.danstvremote.protocol.common.AdbCommand
 import com.americandigitalservices.danstvremote.protocol.common.AdbKeyPair
@@ -8,7 +15,9 @@ import com.americandigitalservices.danstvremote.protocol.common.WakeOnLan
 import com.americandigitalservices.danstvremote.protocol.firetv.FireTvClient
 import com.americandigitalservices.danstvremote.protocol.lg.LgTvClient
 import com.americandigitalservices.danstvremote.protocol.roku.RokuTvClient
+import com.americandigitalservices.danstvremote.protocol.samsung.SamsungEncryptedClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungLegacyClient
+import com.americandigitalservices.danstvremote.protocol.samsung.SamsungSmartCrypto
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -190,5 +199,90 @@ class ProtocolClientsTest {
             assertTrue(AdbClient.probePort("127.0.0.1", adbServer.localPort, timeoutMs = 800))
             t.join(1_000)
         }
+    }
+
+    @Test
+    fun samsungSmartViewEncryptedCryptoAndCredentials() {
+        val hello = SamsungSmartCrypto.generateServerHello("654321", "1234")
+        assertNotNull(hello)
+        assertEquals(16, hello!!.aesKey.size)
+        assertTrue(hello.serverHello.size > 140)
+
+        // Verify 10-round AES-128 against NIST FIPS-197 test vector
+        val fipsKey = SamsungSmartCrypto.hexToBytes("000102030405060708090a0b0c0d0e0f")!!
+        val fipsPlain = SamsungSmartCrypto.hexToBytes("00112233445566778899aabbccddeeff")!!
+        val aes10 = SamsungSmartCrypto.aes128EncryptBlock(fipsPlain, fipsKey, rounds = 10)
+        assertEquals("69C4E0D86A7B0430D8CDB78070B4C55A", SamsungSmartCrypto.bytesToHexUpper(aes10!!))
+
+        // Verify 3-round Samsung transform differs from 10-round AES
+        val transformed = SamsungSmartCrypto.applyKeyTransform(fipsPlain)
+        assertNotNull(transformed)
+        assertEquals(16, transformed!!.size)
+        assertFalse(transformed.contentEquals(aes10))
+
+        // Verify server/client acknowledge helpers
+        val skPrime = ByteArray(20) { (it + 1).toByte() }
+        val srvAck = SamsungSmartCrypto.generateServerAcknowledge(skPrime)
+        assertTrue(srvAck.startsWith("0103000000000000000014"))
+        val expectedClientAck = "0104000000000000000014" +
+            SamsungSmartCrypto.bytesToHexUpper(SamsungSmartCrypto.sha1(skPrime + byteArrayOf(0x02))) +
+            "0000000000"
+        assertTrue(SamsungSmartCrypto.verifyClientAcknowledge(expectedClientAck, skPrime))
+        assertFalse(SamsungSmartCrypto.verifyClientAcknowledge(srvAck, skPrime))
+
+        // Verify Socket.IO encrypted command frame & hj3 credential round-trip
+        val frame = SamsungSmartCrypto.buildEncryptedCommandFrame("KEY_VOLUP", sessionId = 42, ctxKey = transformed)
+        assertTrue(frame.startsWith("5::/com.samsung.companion:"))
+        assertTrue(frame.contains("\"Session_Id\":42"))
+
+        val encoded = SamsungEncryptedClient.encodeStoredCredential(42, transformed)
+        assertTrue(SamsungEncryptedClient.isEncryptedToken(encoded))
+        val decoded = SamsungEncryptedClient.decodeStoredCredential(encoded)
+        assertNotNull(decoded)
+        assertEquals(42, decoded!!.first)
+        assertTrue(transformed.contentEquals(decoded.second))
+
+        // Step 1 / Step 2 JSON regex parsers
+        val s1 = SamsungEncryptedClient.parseStep1Response("""{"PluginReplay":{"request_id":"7","GeneratorClientHello":"AABBCC"}}""")
+        assertEquals("7" to "AABBCC", s1)
+        val s2 = SamsungEncryptedClient.parseStep2Response("""{"PluginReplay":{"ClientAckMsg":"DDEEFF","session_id":99}}""")
+        assertEquals("DDEEFF" to 99, s2)
+    }
+
+    @Test
+    fun additionalSevenBrandsMappersAndParsers() {
+        // Vizio
+        assertEquals(5 to 1, VizioTvClient.mapCommand("volume_up"))
+        assertEquals(11 to 0, VizioTvClient.mapCommand("turn_off"))
+
+        // Sony Bravia
+        val ircc = SonyBraviaClient.mapCommandToIrcc("volume_up")
+        assertNotNull(ircc)
+        val soap = SonyBraviaClient.buildIrccSoap(ircc!!)
+        assertTrue(soap.contains("<IRCCCode>$ircc</IRCCCode>"))
+
+        // Philips JointSpace
+        assertEquals("CursorUp", PhilipsTvClient.mapKey("up"))
+        assertEquals("Standby", PhilipsTvClient.mapKey("turn_off"))
+
+        // Panasonic VIERA
+        val pKey = PanasonicVieraClient.mapKey("mute")
+        assertEquals("NRC_MUTE-ONOFF", pKey)
+        assertTrue(PanasonicVieraClient.buildSoapCommand(pKey!!).contains("NRC_MUTE-ONOFF"))
+
+        // Vestel Smart Center
+        assertEquals(1016, VestelTvClient.mapKeyCode("volume_up"))
+        assertEquals(1053, VestelTvClient.mapKeyCode("select"))
+
+        // Sharp Aquos
+        assertEquals("POWR1   ", SharpAquosClient.mapCommand("turn_on"))
+        assertEquals("IAVD2   ", SharpAquosClient.mapCommand("hdmi2"))
+
+        // Hisense VIDAA SSDP
+        val hisenseXml = "<root><device><manufacturer>Hisense</manufacturer><friendlyName>Family Room Hisense</friendlyName><modelName>U8K</modelName><UDN>uuid:hisense-01</UDN></device></root>"
+        val hisense = HisenseVidaaDiscovery.parseSsdpDescriptionXml(hisenseXml, "192.168.1.90")
+        assertNotNull(hisense)
+        assertEquals("Family Room Hisense", hisense!!.name)
+        assertNull(HisenseVidaaDiscovery.parseSsdpDescriptionXml("<root><device><manufacturer>Other</manufacturer></device></root>", "192.168.1.91"))
     }
 }
