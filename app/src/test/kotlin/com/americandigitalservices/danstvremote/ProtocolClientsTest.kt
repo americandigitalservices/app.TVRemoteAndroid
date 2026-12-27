@@ -426,4 +426,31 @@ class ProtocolClientsTest {
         val s3 = CredentialStore(dir)
         assertNull(s3.linkedAudioDeviceId("apple-tv-1"))
     }
+
+    @Test
+    fun rokuMediaPlayerPhotoSlideshowAndScreensaverNowPlaying() {
+        val rmpActive = RokuTvClient.parseActiveAppFullXml("""<active-app><app id="2213" type="appl">Roku Media Player</app></active-app>""")
+        val closed = RokuTvClient.parseMediaPlayerXml("""<player error="false" state="close"/>""")
+        val rmpNp = RokuTvClient.buildNowPlayingInfo(rmpActive, closed)
+        assertEquals("Roku Media Player", rmpNp.title)
+        assertEquals("USB / Local Media", rmpNp.artist)
+        assertEquals("Active", rmpNp.deviceState)
+        assertEquals("2213", rmpNp.appId)
+
+        val photo = RokuTvClient.parseMediaPlayerXml("""<player error="false" state="photo"><plugin id="2213" name="Roku Media Player"/></player>""")
+        val photoNp = RokuTvClient.buildNowPlayingInfo(rmpActive, photo)
+        assertEquals("Playing", photoNp.deviceState)
+        assertEquals("Photo", photoNp.mediaType)
+        assertEquals("Photo Slideshow", photoNp.artist)
+
+        val ssActive = RokuTvClient.parseActiveAppFullXml("""<active-app><app>Roku</app><screensaver id="55545" type="ssvr">Photo Streams</screensaver></active-app>""")
+        val ssNp = RokuTvClient.buildNowPlayingInfo(ssActive, closed)
+        assertEquals("Photo Streams", ssNp.title)
+        assertEquals("Playing", ssNp.deviceState)
+
+        val homeActive = RokuTvClient.parseActiveAppFullXml("""<active-app><app>Roku</app></active-app>""")
+        val homeNp = RokuTvClient.buildNowPlayingInfo(homeActive, closed)
+        assertNull(homeNp.title)
+        assertEquals("Idle", homeNp.deviceState)
+    }
 }

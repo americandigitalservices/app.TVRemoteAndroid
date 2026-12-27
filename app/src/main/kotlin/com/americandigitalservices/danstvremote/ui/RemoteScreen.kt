@@ -1059,8 +1059,13 @@ private fun NowPlayingCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val subtitle = when {
+                    !nowPlaying?.artist.isNullOrBlank() && nowPlaying?.artist != nowPlaying?.title -> nowPlaying?.artist
+                    !nowPlaying?.appName.isNullOrBlank() && nowPlaying?.appName != nowPlaying?.title -> nowPlaying?.appName
+                    else -> nowPlaying?.appName ?: "Idle"
+                }
                 Text(
-                    text = nowPlaying?.appName ?: nowPlaying?.artist ?: "Idle",
+                    text = subtitle ?: "Idle",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1082,16 +1087,24 @@ private fun NowPlayingCard(
             } else {
                 val stateLabel = nowPlaying?.deviceState ?: "Idle"
                 val isPlaying = stateLabel == "Playing"
+                val isActive = stateLabel == "Active"
                 Text(
                     text = stateLabel,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isPlaying) RemoteAccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = when {
+                        isPlaying -> RemoteAccentGreen
+                        isActive -> RemoteAccentCyan
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(
-                            if (isPlaying) RemoteAccentGreen.copy(alpha = 0.16f)
-                            else Color.White.copy(alpha = 0.08f),
+                            when {
+                                isPlaying -> RemoteAccentGreen.copy(alpha = 0.16f)
+                                isActive -> RemoteAccentCyan.copy(alpha = 0.16f)
+                                else -> Color.White.copy(alpha = 0.08f)
+                            },
                         )
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )

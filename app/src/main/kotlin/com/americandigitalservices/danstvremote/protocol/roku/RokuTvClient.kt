@@ -161,7 +161,7 @@ class RokuTvClient(
         }
     }
 
-    private suspend fun sendEcp2Request(request: String, parameters: Map<String, String>) {
+    private suspend fun sendEcp2Request(request: String, parameters: Map<String, String> = emptyMap()): Map<String, String> {
         ensureEcp2Connected()
         val socket = ws ?: throw Exception("Not connected to Roku")
         val reqId = nextRequestId.getAndIncrement().toString()
@@ -182,6 +182,7 @@ class RokuTvClient(
         if (!status.startsWith("2")) {
             throw Exception("Roku ECP-2 error: $status ${resp["status-msg"] ?: ""}")
         }
+        return resp
     }
 
     private suspend fun sendWithFallback(
@@ -226,37 +227,25 @@ class RokuTvClient(
     }
 
     suspend fun fetchApps(): List<TVApp> = withContext(Dispatchers.IO) {
-        val xml = fetchHttpString("/query/apps") ?: return@withContext emptyList()
+        val xml = fetchQueryXml("/query/apps", "query-apps") ?: return@withContext emptyList()
         parseAppsXml(xml, host, port)
     }
 
     suspend fun fetchNowPlaying(): NowPlayingInfo = withContext(Dispatchers.IO) {
-        val activeXml = fetchHttpString("/query/active-app")
-        val playerXml = fetchHttpString("/query/media-player")
-        val active = activeXml?.let(::parseActiveAppXml)
+        val activeXml = fetchQueryXml("/query/active-app", "query-active-app")
+        val playerXml = fetchQueryXml("/query/media-player", "query-media-player")
+        val active = activeXml?.let(::parseActiveAppFullXml)
         val media = playerXml?.let(::parseMediaPlayerXml)
+        buildNowPlayingInfo(active, media)
+    }
 
-        val state = when (media?.state) {
-            "play" -> "Playing"
-            "pause" -> "Paused"
-            "buffer" -> "Loading"
-            "stop" -> "Stopped"
-            else -> "Idle"
-        }
-        val appName = media?.pluginName ?: active?.second
-        val appId = media?.pluginId ?: active?.first
-        val isRokuHome = appName == "Roku" && appId == null
-
-        NowPlayingInfo(
-            connected = true,
-            title = if (isRokuHome) null else appName,
-            mediaType = "Video",
-            deviceState = state,
-            position = media?.positionSec,
-            totalTime = media?.durationSec?.takeIf { it > 0 },
-            appName = if (isRokuHome) null else appName,
-            appId = appId,
-        )
+    private suspend fun fetchQueryXml(httpPath: String, ecp2Request: String): String? {
+        fetchHttpString(httpPath)?.let { return it }
+        return runCatching {
+            val resp = sendEcp2Request(ecp2Request)
+            val b64 = resp["content-data"] ?: return@runCatching null
+            String(Base64.getMimeDecoder().decode(b64), Charsets.UTF_8)
+        }.getOrNull()
     }
 
     private fun fetchHttpString(path: String): String? = runCatching {
@@ -408,11 +397,86 @@ class RokuTvClient(
             }.toList()
         }
 
+        data class RokuActiveAppInfo(
+            val appId: String? = null,
+            val appName: String? = null,
+            val screensaverId: String? = null,
+            val screensaverName: String? = null,
+        )
+
         fun parseActiveAppXml(xml: String): Pair<String?, String?> {
+            val full = parseActiveAppFullXml(xml)
+            return full.appId to full.appName
+        }
+
+        fun parseActiveAppFullXml(xml: String): RokuActiveAppInfo {
             val withId = Regex("""<app\s+[^>]*id="([^"]+)"[^>]*>([^<]+)</app>""", RegexOption.IGNORE_CASE).find(xml)
-            if (withId != null) return withId.groupValues[1].trim() to withId.groupValues[2].trim()
-            val plain = Regex("""<app[^>]*>([^<]+)</app>""", RegexOption.IGNORE_CASE).find(xml)
-            return null to plain?.groupValues?.get(1)?.trim()
+            val plain = if (withId == null) Regex("""<app[^>]*>([^<]+)</app>""", RegexOption.IGNORE_CASE).find(xml) else null
+            val appId = withId?.groupValues?.get(1)?.trim()
+            val appName = (withId?.groupValues?.get(2) ?: plain?.groupValues?.get(1))?.trim()
+
+            val ssWithId = Regex("""<screensaver\s+[^>]*id="([^"]+)"[^>]*>([^<]+)</screensaver>""", RegexOption.IGNORE_CASE).find(xml)
+            val ssPlain = if (ssWithId == null) Regex("""<screensaver[^>]*>([^<]+)</screensaver>""", RegexOption.IGNORE_CASE).find(xml) else null
+            val ssId = ssWithId?.groupValues?.get(1)?.trim()
+            val ssName = (ssWithId?.groupValues?.get(2) ?: ssPlain?.groupValues?.get(1))?.trim()
+            return RokuActiveAppInfo(appId, appName, ssId, ssName)
+        }
+
+        fun buildNowPlayingInfo(active: RokuActiveAppInfo?, media: RokuMediaState?): NowPlayingInfo {
+            val appName = media?.pluginName ?: active?.appName
+            val appId = media?.pluginId ?: active?.appId
+            val isRokuHome = appName == null || (appName == "Roku" && appId == null)
+            val isMediaPlayer = appId == "2213" || (appName?.contains("Media Player", ignoreCase = true) == true)
+
+            val rawState = media?.state?.lowercase() ?: "none"
+            var mediaType = "Video"
+            var subtitle: String? = null
+            val state = when (rawState) {
+                "play", "ff", "rew" -> "Playing"
+                "photo", "slideshow" -> {
+                    mediaType = "Photo"
+                    subtitle = "Photo Slideshow"
+                    "Playing"
+                }
+                "pause" -> "Paused"
+                "buffer", "startup", "open" -> "Loading"
+                "stop" -> "Stopped"
+                else -> {
+                    if (isRokuHome && active?.screensaverName != null) {
+                        return NowPlayingInfo(
+                            connected = true,
+                            title = active.screensaverName,
+                            artist = "Screensaver",
+                            mediaType = "Photo",
+                            deviceState = "Playing",
+                            appName = active.screensaverName,
+                            appId = active.screensaverId,
+                        )
+                    } else if (!isRokuHome) {
+                        if (isMediaPlayer) {
+                            mediaType = "Photo"
+                            subtitle = "USB / Local Media"
+                        } else {
+                            subtitle = "Open on Roku"
+                        }
+                        "Active"
+                    } else {
+                        "Idle"
+                    }
+                }
+            }
+
+            return NowPlayingInfo(
+                connected = true,
+                title = if (isRokuHome) null else appName,
+                artist = subtitle,
+                mediaType = mediaType,
+                deviceState = state,
+                position = media?.positionSec,
+                totalTime = media?.durationSec?.takeIf { it > 0 },
+                appName = if (isRokuHome) null else appName,
+                appId = appId,
+            )
         }
 
         fun parseMediaPlayerXml(xml: String): RokuMediaState {
