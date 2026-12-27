@@ -24,7 +24,19 @@ val appVersionCode = providers.gradleProperty("VERSION_CODE")
     .get()
 
 // Optional external release signing config (kept strictly outside git)
-val signingPropsFile = rootProject.file("signing.properties")
+val defaultExternalSigningProps = File(
+    System.getProperty("user.home"),
+    ".config/danstvremote/android/signing.properties"
+)
+val signingPropsFile = providers.environmentVariable("DANSTVREMOTE_SIGNING_PROPS")
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+    ?.let(::file)
+    ?: if (defaultExternalSigningProps.exists()) {
+        defaultExternalSigningProps
+    } else {
+        rootProject.file("signing.properties")
+    }
 val signingProps = Properties().apply {
     if (signingPropsFile.exists()) {
         signingPropsFile.inputStream().use { load(it) }

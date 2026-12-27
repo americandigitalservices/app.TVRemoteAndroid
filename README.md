@@ -124,10 +124,10 @@ make publish VERSION=1.15.0
 ```
 
 ### Release Signing Configuration (Local Only)
-To produce signed release APKs and AABs, create a gitignored `signing.properties` file at the repository root (or provide `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` environment variables):
+To produce signed release APKs and AABs, store your keystore and `signing.properties` outside the repository at `~/.config/danstvremote/android/signing.properties` (or override via `DANSTVREMOTE_SIGNING_PROPS`, a gitignored repo-root `signing.properties`, or `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` environment variables):
 
 ```properties
-storeFile=/absolute/path/to/danstvremote-release.jks
+storeFile=/Users/you/.config/danstvremote/android/danstvremote-release.jks
 storePassword=YOUR_KEYSTORE_PASSWORD
 keyAlias=danstvremote
 keyPassword=YOUR_KEY_PASSWORD
