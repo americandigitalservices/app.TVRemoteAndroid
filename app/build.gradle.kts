@@ -67,7 +67,7 @@ android {
     defaultConfig {
         applicationId = "com.americandigitalservices.DansTVRemote"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
 
@@ -95,6 +95,10 @@ android {
             // Reproducible & F-Droid-friendly: omit git remote/commit metadata from APK
             vcsInfo {
                 include = false
+            }
+            // Include native debug symbols in AAB for Google Play crash/ANR analysis
+            ndk {
+                debugSymbolLevel = "FULL"
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
