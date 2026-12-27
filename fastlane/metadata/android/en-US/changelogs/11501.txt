@@ -1,0 +1,3 @@
+Version 1.15.1:
+• Improved F-Droid reproducible build support by omitting git VCS metadata (vcsInfo) from release APKs
+• Moved local release signing configuration default to ~/.config/danstvremote/android/
