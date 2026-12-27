@@ -1,0 +1,3 @@
+Version 1.15.2:
+• Apple TV Now Playing & AirPlay MRP now automatically reuse existing Companion pairing credentials (1-PIN pairing, matching macOS & iOS)
+• Hardened AirPlay HAP M4/M5/M6 pair-setup validation and error reporting
