@@ -1,7 +1,8 @@
 APP_NAME := DansTVRemote
-PACKAGE_ID := com.americandigitalservices.danstvremote
+PACKAGE_ID := com.americandigitalservices.DansTVRemote
+NAMESPACE_ID := com.americandigitalservices.danstvremote
 DEBUG_PACKAGE_ID := $(PACKAGE_ID).debug
-VERSION ?= 1.15.3
+VERSION ?= 1.15.4
 JAVA_HOME ?= /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
 export JAVA_HOME
 
@@ -42,12 +43,12 @@ lint:
 ## Build debug APK and install/launch on connected Android device or emulator via adb
 deploy: build
 	adb install -r app/build/outputs/apk/debug/app-debug.apk
-	adb shell am start -n $(DEBUG_PACKAGE_ID)/$(PACKAGE_ID).MainActivity
+	adb shell am start -n $(DEBUG_PACKAGE_ID)/$(NAMESPACE_ID).MainActivity
 
 ## Build signed release APK and install/launch on connected Android device via adb
 deploy-release: release-apk
 	adb install -r "dist/$(APP_NAME)-$(VERSION).apk"
-	adb shell am start -n $(PACKAGE_ID)/$(PACKAGE_ID).MainActivity
+	adb shell am start -n $(PACKAGE_ID)/$(NAMESPACE_ID).MainActivity
 
 ## Build release APK into dist/
 release-apk:

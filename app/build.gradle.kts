@@ -17,7 +17,7 @@ fun semverToVersionCode(version: String): Int {
     return major * 10_000 + minor * 100 + patch
 }
 
-val appVersionName = providers.gradleProperty("VERSION_NAME").orElse("1.15.3").get()
+val appVersionName = providers.gradleProperty("VERSION_NAME").orElse("1.15.4").get()
 val appVersionCode = providers.gradleProperty("VERSION_CODE")
     .map { it.toInt() }
     .orElse(semverToVersionCode(appVersionName))
@@ -65,7 +65,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.americandigitalservices.danstvremote"
+        applicationId = "com.americandigitalservices.DansTVRemote"
         minSdk = 26
         targetSdk = 35
         versionCode = appVersionCode

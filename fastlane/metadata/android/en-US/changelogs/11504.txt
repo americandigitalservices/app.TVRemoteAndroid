@@ -1,0 +1,3 @@
+What's new in v1.15.4:
+• Aligned Android applicationId to com.americandigitalservices.DansTVRemote across Google Play and Apple releases
+• Added Terms of Service (TERMS.md) and upgraded 2560×1600 / 1600×2560 7-inch & 10-inch Play Store tablet screenshots
