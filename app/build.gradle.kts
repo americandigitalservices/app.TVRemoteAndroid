@@ -92,6 +92,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Reproducible & F-Droid-friendly: omit git remote/commit metadata from APK
+            vcsInfo {
+                include = false
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
