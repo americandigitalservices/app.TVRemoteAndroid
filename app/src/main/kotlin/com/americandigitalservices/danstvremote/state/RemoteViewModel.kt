@@ -676,6 +676,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val device = _uiState.value.connectedDevice ?: return
         if (device.platform != TVPlatform.APPLE_TV) return
         cancelPairing()
+        // First try 1-PIN credential reuse with existing Companion credentials (matches macOS/iOS)
+        val stored = store.credentials(device.id)
+        val companionCreds = stored?.companion
+        if (companionCreds != null && stored.airplay == null) {
+            pairingJob = viewModelScope.launch {
+                _uiState.update { it.copy(statusMessage = "Connecting Now Playing...", errorMessage = null) }
+                val reused = connectAppleTvAirPlayMrpSuspend(device, companionCreds)
+                if (reused) {
+                    _uiState.update { it.copy(statusMessage = "Connected to ${device.name} (Remote + Now Playing)") }
+                    return@launch
+                }
+                // Fallback to explicit 4-digit AirPlay PIN pairing if tvOS requires separate AirPlay auth
+                beginAirPlayPinSheet(device)
+            }
+            return
+        }
+        beginAirPlayPinSheet(device)
+    }
+
+    private fun beginAirPlayPinSheet(device: TVDevice) {
         _uiState.update {
             it.copy(pairingDevice = device, pairingTarget = PairingTarget.APPLE_TV_AIRPLAY_PIN, errorMessage = null)
         }
@@ -709,9 +729,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             companionClient = client
             finalizeConnection(device, "Connected to ${device.name}")
             refreshApps(device)
-            stored.airplay?.let { apCreds ->
-                connectAppleTvAirPlayMrp(device, apCreds)
-            }
+            // Reuse Companion credentials for AirPlay/MRP automatically (1-PIN flow matching macOS/iOS)
+            val apCreds = stored.airplay ?: creds
+            connectAppleTvAirPlayMrp(device, apCreds)
         } catch (e: Exception) {
             client.disconnect()
             val msg = e.message.orEmpty()
@@ -727,6 +747,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun connectAppleTvAirPlayMrp(device: TVDevice, apCreds: com.americandigitalservices.danstvremote.protocol.apple.HapCredentials) {
+        viewModelScope.launch {
+            connectAppleTvAirPlayMrpSuspend(device, apCreds)
+        }
+    }
+
+    private suspend fun connectAppleTvAirPlayMrpSuspend(
+        device: TVDevice,
+        apCreds: com.americandigitalservices.danstvremote.protocol.apple.HapCredentials,
+    ): Boolean {
         airPlayMrpClient?.disconnect()
         val mrp = AirPlayMrpClient(
             host = device.address,
@@ -735,11 +764,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             onKeyboardFocusChange = { focused -> _uiState.update { it.copy(appleTvKeyboardFocused = focused) } },
         )
         airPlayMrpClient = mrp
-        viewModelScope.launch {
-            if (runCatching { mrp.connect(apCreds) }.isSuccess) {
-                startAppleTvNowPlayingTicker()
+        val ok = runCatching { mrp.connect(apCreds) }.isSuccess
+        if (ok) {
+            val currentStored = store.credentials(device.id)
+            if (currentStored != null && currentStored.airplay == null) {
+                store.setCredentials(currentStored.copy(airplay = apCreds), device.id)
             }
+            _uiState.update { st ->
+                st.copy(
+                    connectedDevice = if (st.connectedDevice?.id == device.id) {
+                        st.connectedDevice.copy(airplayPaired = true)
+                    } else st.connectedDevice,
+                )
+            }
+            refreshDeviceFlags()
+            startAppleTvNowPlayingTicker()
+        } else {
+            mrp.disconnect()
+            if (airPlayMrpClient === mrp) airPlayMrpClient = null
         }
+        return ok
     }
 
     private fun startAppleTvNowPlayingTicker() {

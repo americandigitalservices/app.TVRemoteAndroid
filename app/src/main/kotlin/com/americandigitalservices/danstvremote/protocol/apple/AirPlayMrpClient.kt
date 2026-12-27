@@ -100,13 +100,20 @@ class AirPlayMrpClient(
 
     suspend fun startPairing() = rtspMutex.withLock {
         withContext(Dispatchers.IO) {
+            disconnectLocked()
             openControlSocketLocked()
-            httpExchangeLocked("POST", "/pair-pin-start", "HTTP/1.1", AIRPLAY_HEADERS, ByteArray(0))
+            val pinStart = httpExchangeLocked("POST", "/pair-pin-start", "HTTP/1.1", AIRPLAY_HEADERS, ByteArray(0))
+            if (pinStart.statusCode !in 200..299 && pinStart.statusCode != 0) {
+                throw Exception("AirPlay /pair-pin-start failed (HTTP ${pinStart.statusCode})")
+            }
             val m1 = Tlv8.write(listOf(TlvTag.METHOD to byteArrayOf(0x00), TlvTag.SEQ_NO to byteArrayOf(0x01)))
             val resp = httpExchangeLocked("POST", "/pair-setup", "HTTP/1.1", AIRPLAY_HEADERS, m1)
             val tlv = Tlv8.read(resp.body)
             tlv[TlvTag.ERROR.byte]?.firstOrNull()?.let {
-                throw Exception("AirPlay pairing error (0x%02X)".format(it.toInt() and 0xFF))
+                throw Exception("AirPlay pairing error (${formatHapError(it.toInt() and 0xFF)})")
+            }
+            if (resp.statusCode !in 200..299) {
+                throw Exception("AirPlay M2 failed (HTTP ${resp.statusCode})")
             }
             pairingSalt = tlv[TlvTag.SALT.byte] ?: throw Exception("Missing AirPlay SRP salt")
             pairingServerPub = tlv[TlvTag.PUBLIC_KEY.byte] ?: throw Exception("Missing AirPlay SRP server key")
@@ -131,7 +138,15 @@ class AirPlayMrpClient(
             val m4 = httpExchangeLocked("POST", "/pair-setup", "HTTP/1.1", AIRPLAY_HEADERS, m3)
             val m4Tlv = Tlv8.read(m4.body)
             m4Tlv[TlvTag.ERROR.byte]?.firstOrNull()?.let {
-                throw Exception("AirPlay PIN rejected (0x%02X)".format(it.toInt() and 0xFF))
+                throw Exception("AirPlay PIN rejected (${formatHapError(it.toInt() and 0xFF)})")
+            }
+            if (m4.statusCode !in 200..299) {
+                throw Exception("AirPlay M4 failed (HTTP ${m4.statusCode})")
+            }
+            val serverProof = m4Tlv[TlvTag.PROOF.byte]
+                ?: throw Exception("AirPlay PIN rejected (missing M4 proof)")
+            if (!srp.verifyServerProof(serverProof)) {
+                throw Exception("Incorrect AirPlay PIN — check the 4 digits on your Apple TV")
             }
 
             val clientId = UUID.randomUUID().toString().lowercase()
@@ -139,19 +154,26 @@ class AirPlayMrpClient(
             val signKey = HapCrypto.hkdfSha512("Pair-Setup-Controller-Sign-Salt", "Pair-Setup-Controller-Sign-Info", srpRes.sessionKey, 32)
             val encKey = HapCrypto.hkdfSha512("Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info", srpRes.sessionKey, 32)
             val sig = HapCrypto.ed25519Sign(clientPriv, signKey + clientIdBytes + clientPub)
+            // Standard HAP AirPlay M5 sub-TLV (without Companion-only 0x11 OPACK extension)
             val subM5 = Tlv8.write(
                 listOf(
                     TlvTag.IDENTIFIER to clientIdBytes,
                     TlvTag.PUBLIC_KEY to clientPub,
                     TlvTag.SIGNATURE to sig,
-                    TlvTag.NAME to Opack.pack(OpackValue.Dict(mapOf("name" to OpackValue.Str("Dan's TV Remote")))),
                 )
             )
             val encM5 = HapCrypto.chacha20Poly1305Encrypt(encKey, HapCrypto.hapNonce("PS-Msg05"), subM5)
             val m5 = Tlv8.write(listOf(TlvTag.SEQ_NO to byteArrayOf(0x05), TlvTag.ENCRYPTED_DATA to encM5))
             val m6 = httpExchangeLocked("POST", "/pair-setup", "HTTP/1.1", AIRPLAY_HEADERS, m5)
             val m6Tlv = Tlv8.read(m6.body)
-            val encM6 = m6Tlv[TlvTag.ENCRYPTED_DATA.byte] ?: throw Exception("Missing AirPlay M6 data")
+            m6Tlv[TlvTag.ERROR.byte]?.firstOrNull()?.let {
+                throw Exception("AirPlay M6 rejected (${formatHapError(it.toInt() and 0xFF)})")
+            }
+            if (m6.statusCode !in 200..299) {
+                throw Exception("AirPlay M6 failed (HTTP ${m6.statusCode})")
+            }
+            val encM6 = m6Tlv[TlvTag.ENCRYPTED_DATA.byte]
+                ?: throw Exception("Missing AirPlay M6 data (HTTP ${m6.statusCode}, tags=${m6Tlv.keys})")
             val decM6 = Tlv8.read(HapCrypto.chacha20Poly1305Decrypt(encKey, HapCrypto.hapNonce("PS-Msg06"), encM6))
             val serverId = decM6[TlvTag.IDENTIFIER.byte] ?: throw Exception("Missing AirPlay server ID")
             val serverPub = decM6[TlvTag.PUBLIC_KEY.byte] ?: throw Exception("Missing AirPlay server public key")
@@ -779,7 +801,7 @@ class AirPlayMrpClient(
         val sb = StringBuilder("$method $uri $proto\r\n")
         val merged = linkedMapOf<String, String>().apply {
             putAll(headers)
-            if (body.isNotEmpty()) put("Content-Length", body.size.toString())
+            if (body.isNotEmpty() || method == "POST") put("Content-Length", body.size.toString())
         }
         for ((k, v) in merged) sb.append("$k: $v\r\n")
         sb.append("\r\n")
@@ -830,6 +852,17 @@ class AirPlayMrpClient(
             "X-Apple-HKP" to "3",
             "Content-Type" to "application/octet-stream",
         )
+
+        fun formatHapError(code: Int): String = when (code) {
+            0x01 -> "0x01 Unknown"
+            0x02 -> "0x02 Authentication"
+            0x03 -> "0x03 Backoff"
+            0x04 -> "0x04 MaxPeers"
+            0x05 -> "0x05 MaxTries"
+            0x06 -> "0x06 Unavailable"
+            0x07 -> "0x07 Busy"
+            else -> "0x%02X".format(code)
+        }
 
         private fun indexOfHeaderEnd(data: ByteArray): Int {
             for (i in 0..data.size - 4) {
