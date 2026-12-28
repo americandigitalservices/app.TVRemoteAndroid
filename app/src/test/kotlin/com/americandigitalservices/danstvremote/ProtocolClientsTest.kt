@@ -348,7 +348,10 @@ class ProtocolClientsTest {
         assertTrue(md.contentEquals(computedSecret))
         assertTrue(AndroidTvProto.frame(AndroidTvProto.remoteKeyInject(24)).size > 4)
 
-        // App icon repository helpers (strictly local-LAN only, zero public internet lookups)
+        // App icon repository helpers (LAN-only direct TV URLs + iTunes Lookup parser)
+        val itunesSample = """{"resultCount":1,"results":[{"artworkUrl100":"https://example.com/100.jpg","artworkUrl512":"https://example.com/512.jpg"}]}"""
+        assertEquals("https://example.com/512.jpg", AppIconRepository.parseItunesArtworkUrl(itunesSample))
+        assertEquals("com.apple.tv", AppIconRepository.appleStoreBundleIds["com.apple.TVWatchList"])
         assertTrue(AppIconRepository.isLocalNetworkUrl("http://192.168.1.50:8060/query/icon/12"))
         assertTrue(AppIconRepository.isLocalNetworkUrl("https://10.0.0.12:3001/icon.png"))
         assertTrue(AppIconRepository.isLocalNetworkUrl("http://172.16.4.20:8080/icon.png"))

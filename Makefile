@@ -2,7 +2,7 @@ APP_NAME := DansTVRemote
 PACKAGE_ID := com.americandigitalservices.DansTVRemote
 NAMESPACE_ID := com.americandigitalservices.danstvremote
 DEBUG_PACKAGE_ID := $(PACKAGE_ID).debug
-VERSION ?= 1.15.6
+VERSION ?= 1.15.7
 JAVA_HOME ?= /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
 export JAVA_HOME
 

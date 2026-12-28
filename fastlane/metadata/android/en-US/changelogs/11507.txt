@@ -1,0 +1,4 @@
+What's new in v1.15.7:
+• Restored official Apple TV / TV app icons via Apple's public iTunes Lookup API alongside styled offline brand tiles
+• Fresh icon cache migration while preserving LAN-only direct TV icon validation and emulator/self-IP discovery exclusions
+• Updated Privacy Policy with clearer TV-only artwork lookup disclosure
