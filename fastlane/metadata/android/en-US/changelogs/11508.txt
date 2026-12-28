@@ -1,0 +1,3 @@
+What's new in v1.15.8:
+• Upgraded Android build toolchain to AGP 9.0.1 and Gradle 9.1.0 with R8 optimized resource shrinking enabled
+• Updated Jetpack Compose and migrated edge-to-edge window handling away from deprecated Android 15 system bar APIs

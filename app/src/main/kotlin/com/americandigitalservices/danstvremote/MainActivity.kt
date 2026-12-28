@@ -3,10 +3,9 @@ package com.americandigitalservices.danstvremote
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.view.WindowCompat
 import com.americandigitalservices.danstvremote.state.RemoteViewModel
 import com.americandigitalservices.danstvremote.ui.RemoteScreen
 import com.americandigitalservices.danstvremote.ui.theme.DansTVRemoteTheme
@@ -16,10 +15,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        // Edge-to-edge without calling deprecated setStatusBarColor / setNavigationBarColor /
+        // LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES shims.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         setContent {
             DansTVRemoteTheme {
                 RemoteScreen(viewModel = viewModel)

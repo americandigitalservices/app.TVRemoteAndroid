@@ -3,7 +3,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -17,7 +16,7 @@ fun semverToVersionCode(version: String): Int {
     return major * 10_000 + minor * 100 + patch
 }
 
-val appVersionName = providers.gradleProperty("VERSION_NAME").orElse("1.15.7").get()
+val appVersionName = providers.gradleProperty("VERSION_NAME").orElse("1.15.8").get()
 val appVersionCode = providers.gradleProperty("VERSION_CODE")
     .map { it.toInt() }
     .orElse(semverToVersionCode(appVersionName))

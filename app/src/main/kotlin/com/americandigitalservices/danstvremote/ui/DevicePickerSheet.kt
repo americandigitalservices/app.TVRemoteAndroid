@@ -51,7 +51,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -295,30 +297,28 @@ fun DevicePickerSheetContent(
                             group.devices.forEach { device ->
                                 val isConnected = state.connectedDevice?.id == device.id
                                 var showContextMenu by remember(device.id) { mutableStateOf(false) }
-
-                                val dismissState = rememberSwipeToDismissBoxState(
-                                    confirmValueChange = { value ->
-                                        when (value) {
-                                            SwipeToDismissBoxValue.StartToEnd -> {
-                                                // Swipe right: open inline Rename
-                                                editingGroupId = null
-                                                editingDeviceName = if (device.isCustomName) device.name else ""
-                                                editingDeviceId = device.id
-                                                false
-                                            }
-                                            SwipeToDismissBoxValue.EndToStart -> {
-                                                // Swipe left: open action menu (Disconnect / Unpair / Hide)
-                                                showContextMenu = true
-                                                false
-                                            }
-                                            SwipeToDismissBoxValue.Settled -> false
-                                        }
-                                    },
-                                )
+                                val dismissScope = rememberCoroutineScope()
+                                val dismissState = rememberSwipeToDismissBoxState()
 
                                 Box {
                                     SwipeToDismissBox(
                                         state = dismissState,
+                                        onDismiss = { value ->
+                                            when (value) {
+                                                SwipeToDismissBoxValue.StartToEnd -> {
+                                                    // Swipe right: open inline Rename
+                                                    editingGroupId = null
+                                                    editingDeviceName = if (device.isCustomName) device.name else ""
+                                                    editingDeviceId = device.id
+                                                }
+                                                SwipeToDismissBoxValue.EndToStart -> {
+                                                    // Swipe left: open action menu (Disconnect / Unpair / Hide)
+                                                    showContextMenu = true
+                                                }
+                                                SwipeToDismissBoxValue.Settled -> Unit
+                                            }
+                                            dismissScope.launch { dismissState.reset() }
+                                        },
                                         backgroundContent = {
                                             val dir = dismissState.dismissDirection
                                             val bg = when (dir) {
