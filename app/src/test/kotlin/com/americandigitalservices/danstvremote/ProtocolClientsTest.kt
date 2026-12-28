@@ -30,6 +30,7 @@ import com.americandigitalservices.danstvremote.protocol.samsung.SamsungEncrypte
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungLegacyClient
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungSmartCrypto
 import com.americandigitalservices.danstvremote.protocol.samsung.SamsungTvClient
+import com.americandigitalservices.danstvremote.discovery.DeviceDiscovery
 import com.americandigitalservices.danstvremote.storage.AppIconRepository
 import com.americandigitalservices.danstvremote.storage.AppUpdateChecker
 import com.americandigitalservices.danstvremote.storage.CredentialStore
@@ -347,12 +348,24 @@ class ProtocolClientsTest {
         assertTrue(md.contentEquals(computedSecret))
         assertTrue(AndroidTvProto.frame(AndroidTvProto.remoteKeyInject(24)).size > 4)
 
-        // App icon repository helpers
-        val itunesSample = """{"resultCount":1,"results":[{"artworkUrl100":"https://example.com/100.jpg","artworkUrl512":"https://example.com/512.jpg"}]}"""
-        assertEquals("https://example.com/512.jpg", AppIconRepository.parseItunesArtworkUrl(itunesSample))
+        // App icon repository helpers (strictly local-LAN only, zero public internet lookups)
+        assertTrue(AppIconRepository.isLocalNetworkUrl("http://192.168.1.50:8060/query/icon/12"))
+        assertTrue(AppIconRepository.isLocalNetworkUrl("https://10.0.0.12:3001/icon.png"))
+        assertTrue(AppIconRepository.isLocalNetworkUrl("http://172.16.4.20:8080/icon.png"))
+        assertTrue(AppIconRepository.isLocalNetworkUrl("http://livingroom.local:8060/query/icon/12"))
+        assertFalse(AppIconRepository.isLocalNetworkUrl("https://itunes.apple.com/lookup?bundleId=com.example.app"))
+        assertFalse(AppIconRepository.isLocalNetworkUrl("https://example.com/icon.png"))
+        assertFalse(AppIconRepository.isLocalNetworkUrl(null))
         assertTrue(AppIconRepository.isLikelyImage(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47) + ByteArray(20)))
         assertFalse(AppIconRepository.isLikelyImage("<html>Not Found</html>".toByteArray()))
-        assertEquals("com.apple.tv", AppIconRepository.appleStoreBundleIds["com.apple.TVWatchList"])
+
+        // Discovery auto-scan exclusions (emulator NAT bridge, loopback, own IP)
+        assertTrue(DeviceDiscovery.isExcludedAutoScanHost("10.0.2.2", setOf("10.0.2.15")))
+        assertTrue(DeviceDiscovery.isExcludedAutoScanHost("10.0.2.15", setOf("10.0.2.15")))
+        assertTrue(DeviceDiscovery.isExcludedAutoScanHost("10.0.2.2", emptySet()))
+        assertTrue(DeviceDiscovery.isExcludedAutoScanHost("127.0.0.1", emptySet()))
+        assertTrue(DeviceDiscovery.isExcludedAutoScanHost("192.168.1.42", setOf("192.168.1.42")))
+        assertFalse(DeviceDiscovery.isExcludedAutoScanHost("192.168.1.50", setOf("192.168.1.42")))
 
         // GitHub Releases update checker helpers
         assertTrue(AppUpdateChecker.compareSemver("1.0.0-debug", "1.0.1") < 0)

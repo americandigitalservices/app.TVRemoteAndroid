@@ -82,7 +82,17 @@ object DeviceDiscovery {
     private val extraExplicitPorts = listOf(49153, 80, 9000, 60000, 10002, 8008, 36669, 23, 56001)
 
     fun localPrivateSubnetPrefixes(context: Context): Set<String> {
+        val localIps = localDeviceIps(context)
         val prefixes = linkedSetOf<String>()
+        for (ip in localIps) {
+            if (isEmulatorSubnetIp(ip, localIps)) continue
+            extractPrivatePrefix(ip)?.let { prefixes.add(it) }
+        }
+        return prefixes
+    }
+
+    fun localDeviceIps(context: Context): Set<String> {
+        val ips = linkedSetOf<String>()
         runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val active = cm?.activeNetwork
@@ -90,24 +100,39 @@ object DeviceDiscovery {
             props?.linkAddresses?.forEach { linkAddr ->
                 val addr = linkAddr.address
                 if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                    extractPrivatePrefix(addr.hostAddress)?.let { prefixes.add(it) }
+                    addr.hostAddress?.let { ips.add(it) }
                 }
             }
         }
-        if (prefixes.isEmpty()) {
+        if (ips.isEmpty()) {
             runCatching {
                 NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                     .filter { it.isUp && !it.isLoopback }
                     .forEach { iface ->
                         iface.inetAddresses.toList().forEach { addr ->
                             if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                                extractPrivatePrefix(addr.hostAddress)?.let { prefixes.add(it) }
+                                addr.hostAddress?.let { ips.add(it) }
                             }
                         }
                     }
             }
         }
-        return prefixes
+        return ips
+    }
+
+    internal fun isEmulatorSubnetIp(ip: String, localIps: Set<String> = emptySet()): Boolean {
+        if (!ip.startsWith("10.0.2.")) return false
+        // Standard Android Emulator NAT assigns 10.0.2.15/16 to guest and 10.0.2.2 to host ADB bridge
+        return "10.0.2.15" in localIps || "10.0.2.16" in localIps || ip == "10.0.2.2"
+    }
+
+    internal fun isExcludedAutoScanHost(host: String, localIps: Set<String> = emptySet()): Boolean {
+        val trimmed = host.trim()
+        if (trimmed.isBlank()) return true
+        if (trimmed in localIps) return true
+        if (trimmed.startsWith("127.") || trimmed.startsWith("0.") || trimmed == "localhost") return true
+        if (isEmulatorSubnetIp(trimmed, localIps)) return true
+        return false
     }
 
     private fun extractPrivatePrefix(ip: String?): String? {
@@ -143,23 +168,28 @@ object DeviceDiscovery {
                 openPortsByHost.putIfAbsent(h, ports.toMutableSet())
             }
         } else {
+            val localIps = localDeviceIps(context)
             val subnets = localPrivateSubnetPrefixes(context)
             val ssdpDeferred = async { browseSsdp(context, timeoutMs.coerceAtMost(2_000)) }
             val mdnsDeferred = async { browseMdns(context, timeoutMs.coerceAtMost(1_800)) }
-            val sweepDeferred = async { sweepSubnets(subnets, sweepPorts, connectTimeoutMs = 280) }
+            val sweepDeferred = async { sweepSubnets(subnets, sweepPorts, connectTimeoutMs = 280, excludedHosts = localIps) }
 
             val ssdp = ssdpDeferred.await()
             val mdnsHosts = mdnsDeferred.await()
             val swept = sweepDeferred.await()
-            ssdpLocations = ssdp.locationsByHost
-            ssdpMacs = ssdp.macByHost
+            ssdpLocations = ssdp.locationsByHost.filterKeys { !isExcludedAutoScanHost(it, localIps) }
+            ssdpMacs = ssdp.macByHost.filterKeys { !isExcludedAutoScanHost(it, localIps) }
 
             swept.forEach { (h, ps) ->
-                openPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
-                verifiedPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
+                if (!isExcludedAutoScanHost(h, localIps)) {
+                    openPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
+                    verifiedPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
+                }
             }
 
-            val priorityHosts = (knownHosts + ssdp.hosts + mdnsHosts).toSet()
+            val priorityHosts = (knownHosts + ssdp.hosts + mdnsHosts)
+                .filterNot { isExcludedAutoScanHost(it, localIps) }
+                .toSet()
             if (priorityHosts.isNotEmpty()) {
                 val extra = probeOpenPorts(priorityHosts, sweepPorts + extraExplicitPorts, connectTimeoutMs = 600)
                 extra.forEach { (h, ps) ->
@@ -167,7 +197,7 @@ object DeviceDiscovery {
                     verifiedPortsByHost.getOrPut(h) { mutableSetOf() }.addAll(ps)
                 }
             }
-            ssdp.locationsByHost.keys.forEach { h ->
+            ssdpLocations.keys.forEach { h ->
                 openPortsByHost.putIfAbsent(h, mutableSetOf())
             }
         }
@@ -560,11 +590,17 @@ object DeviceDiscovery {
         subnets: Set<String>,
         ports: List<Int>,
         connectTimeoutMs: Int,
+        excludedHosts: Set<String> = emptySet(),
     ): Map<String, Set<Int>> {
         if (subnets.isEmpty()) return emptyMap()
         val hosts = buildSet {
             for (prefix in subnets) {
-                for (i in 1..254) add("$prefix.$i")
+                for (i in 1..254) {
+                    val candidate = "$prefix.$i"
+                    if (!isExcludedAutoScanHost(candidate, excludedHosts)) {
+                        add(candidate)
+                    }
+                }
             }
         }
         return probeOpenPorts(hosts, ports, connectTimeoutMs)

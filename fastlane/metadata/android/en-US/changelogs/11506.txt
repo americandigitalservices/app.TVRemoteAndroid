@@ -1,0 +1,4 @@
+What's new in v1.15.6:
+• Strictly 100% local-LAN app icon fetching with offline brand tiles (zero off-device app lookups)
+• Skip Android emulator NAT bridge and device self-IP during automatic network discovery
+• Clean Android 15/16 edge-to-edge theme and R8 optimized resource shrinking

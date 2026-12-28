@@ -43,24 +43,31 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,6 +111,7 @@ import com.americandigitalservices.danstvremote.model.TVCapability
 import com.americandigitalservices.danstvremote.model.TVPlatform
 import com.americandigitalservices.danstvremote.state.RemoteUiState
 import com.americandigitalservices.danstvremote.state.RemoteViewModel
+import com.americandigitalservices.danstvremote.storage.AppIconRepository
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentCyan
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentGreen
 import com.americandigitalservices.danstvremote.ui.theme.RemoteBackground
@@ -1046,6 +1054,34 @@ private fun NowPlayingCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    !nowPlaying?.appId.isNullOrBlank() || !nowPlaying?.appName.isNullOrBlank() -> {
+                        val visual = appFallbackVisual(
+                            nowPlaying?.appId.orEmpty(),
+                            nowPlaying?.appName.orEmpty(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.linearGradient(visual.colors)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                visual.label != null -> Text(
+                                    text = visual.label,
+                                    color = Color.White,
+                                    fontSize = if (visual.label.length <= 2) 15.sp else 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                )
+                                visual.icon != null -> Icon(
+                                    visual.icon,
+                                    contentDescription = nowPlaying?.appName,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                    }
                     else -> Icon(Icons.Default.Tv, contentDescription = null, tint = RemoteAccentCyan)
                 }
             }
@@ -1297,7 +1333,7 @@ private fun AppsGridBody(
             ) {
                 items(filtered, key = { it.id }) { app ->
                     val localIconPath = appIconPaths[app.id]
-                    val (badgeColors, fallbackIcon) = appFallbackVisual(app.id)
+                    val tileVisual = appFallbackVisual(app.id, app.name)
                     var showOrderMenu by remember(app.id) { mutableStateOf(false) }
 
                     Box {
@@ -1320,7 +1356,7 @@ private fun AppsGridBody(
                                     .size(54.dp)
                                     .aspectRatio(1f)
                                     .clip(RoundedCornerShape(13.dp))
-                                    .background(Brush.linearGradient(badgeColors)),
+                                    .background(Brush.linearGradient(tileVisual.colors)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when {
@@ -1332,7 +1368,7 @@ private fun AppsGridBody(
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
-                                    !app.iconUrl.isNullOrBlank() -> {
+                                    AppIconRepository.isLocalNetworkUrl(app.iconUrl) -> {
                                         AsyncImage(
                                             model = app.iconUrl,
                                             contentDescription = app.name,
@@ -1340,9 +1376,22 @@ private fun AppsGridBody(
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
+                                    tileVisual.label != null -> {
+                                        Text(
+                                            text = tileVisual.label,
+                                            color = Color.White,
+                                            fontSize = when {
+                                                tileVisual.label.length <= 2 -> 21.sp
+                                                tileVisual.label.length <= 3 -> 16.sp
+                                                else -> 13.sp
+                                            },
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                        )
+                                    }
                                     else -> {
                                         Icon(
-                                            fallbackIcon,
+                                            tileVisual.icon ?: Icons.Default.Apps,
                                             contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(28.dp),
@@ -1393,13 +1442,66 @@ private fun AppsGridBody(
     }
 }
 
-private fun appFallbackVisual(appId: String): Pair<List<Color>, ImageVector> = when (appId) {
-    "com.apple.TVSettings" -> listOf(Color(0xFF6B7280), Color(0xFF374151)) to Icons.Default.Settings
-    "com.apple.TVAppStore" -> listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)) to Icons.Default.ShoppingBag
-    "com.apple.TVSearch" -> listOf(Color(0xFF64748B), Color(0xFF334155)) to Icons.Default.Search
-    "com.apple.TVHomeSharing" -> listOf(Color(0xFFFB923C), Color(0xFFEA580C)) to Icons.Default.Computer
-    "com.apple.Sing" -> listOf(Color(0xFFF43F5E), Color(0xFFBE123C)) to Icons.Default.Mic
-    else -> listOf(Color(0xFF1E3A5F), Color(0xFF172554)) to Icons.Default.Apps
+private data class AppTileVisual(
+    val colors: List<Color>,
+    val label: String? = null,
+    val icon: ImageVector? = null,
+)
+
+private fun appFallbackVisual(appId: String, appName: String): AppTileVisual {
+    val idLower = appId.lowercase()
+    val nameLower = appName.lowercase()
+    val key = "$idLower $nameLower"
+    return when {
+        idLower == "com.apple.tvsettings" -> AppTileVisual(listOf(Color(0xFF6B7280), Color(0xFF374151)), icon = Icons.Default.Settings)
+        idLower == "com.apple.tvappstore" -> AppTileVisual(listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)), icon = Icons.Default.ShoppingBag)
+        idLower == "com.apple.tvsearch" -> AppTileVisual(listOf(Color(0xFF64748B), Color(0xFF334155)), icon = Icons.Default.Search)
+        idLower == "com.apple.tvhomesharing" -> AppTileVisual(listOf(Color(0xFFFB923C), Color(0xFFEA580C)), icon = Icons.Default.Computer)
+        idLower == "com.apple.sing" -> AppTileVisual(listOf(Color(0xFFF43F5E), Color(0xFFBE123C)), icon = Icons.Default.Mic)
+        idLower == "com.apple.tvmusic" || "apple music" in nameLower -> AppTileVisual(listOf(Color(0xFFFA2D48), Color(0xFFBE123C)), icon = Icons.Default.MusicNote)
+        idLower == "com.apple.podcasts" || "podcast" in nameLower -> AppTileVisual(listOf(Color(0xFFA855F7), Color(0xFF6D28D9)), icon = Icons.Default.Podcasts)
+        idLower == "com.apple.tvphotos" || "photos" in nameLower -> AppTileVisual(listOf(Color(0xFF38BDF8), Color(0xFF0284C7)), icon = Icons.Default.Photo)
+        idLower == "com.apple.fitness" || "fitness" in nameLower -> AppTileVisual(listOf(Color(0xFF84CC16), Color(0xFF4D7C0F)), icon = Icons.Default.FitnessCenter)
+        idLower == "com.apple.arcade" || "arcade" in nameLower -> AppTileVisual(listOf(Color(0xFFEF4444), Color(0xFF991B1B)), icon = Icons.Default.SportsEsports)
+        idLower == "com.apple.facetime" || "facetime" in nameLower -> AppTileVisual(listOf(Color(0xFF22C55E), Color(0xFF15803D)), icon = Icons.Default.Videocam)
+        "netflix" in key -> AppTileVisual(listOf(Color(0xFFE50914), Color(0xFF8B0000)), label = "N")
+        "youtube tv" in nameLower || "tv.youtube" in idLower -> AppTileVisual(listOf(Color(0xFFDC2626), Color(0xFF7F1D1D)), label = "YTV")
+        "youtube" in key -> AppTileVisual(listOf(Color(0xFFFF0000), Color(0xFFB91C1C)), icon = Icons.Default.PlayArrow)
+        "tvwatchlist" in idLower || "tv.apple" in idLower || "apple tv" in nameLower -> AppTileVisual(listOf(Color(0xFF27272A), Color(0xFF09090B)), label = "tv")
+        "disney" in key -> AppTileVisual(listOf(Color(0xFF1E40AF), Color(0xFF0F172A)), label = "D+")
+        "primevideo" in idLower || "prime video" in nameLower || "avod" in idLower -> AppTileVisual(listOf(Color(0xFF0284C7), Color(0xFF075985)), label = "prime")
+        "hulu" in key -> AppTileVisual(listOf(Color(0xFF1CE783), Color(0xFF047857)), label = "hulu")
+        "hbo" in key || "play.max" in idLower || nameLower == "max" -> AppTileVisual(listOf(Color(0xFF2563EB), Color(0xFF1E1B4B)), label = "max")
+        "spotify" in key -> AppTileVisual(listOf(Color(0xFF1DB954), Color(0xFF15803D)), icon = Icons.Default.MusicNote)
+        "plex" in key -> AppTileVisual(listOf(Color(0xFFE5A00D), Color(0xFFB45309)), label = "plex")
+        "peacock" in key -> AppTileVisual(listOf(Color(0xFF3F3F46), Color(0xFF18181B)), label = "PCK")
+        "paramount" in key || "cbs" in idLower -> AppTileVisual(listOf(Color(0xFF0064FF), Color(0xFF1E3A8A)), label = "P+")
+        "twitch" in key -> AppTileVisual(listOf(Color(0xFF9146FF), Color(0xFF5B21B6)), icon = Icons.Default.LiveTv)
+        "espn" in key -> AppTileVisual(listOf(Color(0xFFDC2626), Color(0xFF991B1B)), label = "ESPN")
+        "crunchyroll" in key -> AppTileVisual(listOf(Color(0xFFF97316), Color(0xFFC2410C)), label = "CR")
+        "tubi" in key -> AppTileVisual(listOf(Color(0xFF7C3AED), Color(0xFF4C1D95)), label = "tubi")
+        "pluto" in key -> AppTileVisual(listOf(Color(0xFFEAB308), Color(0xFFA16207)), label = "pluto")
+        "roku" in key -> AppTileVisual(listOf(Color(0xFF7C3AED), Color(0xFF4C1D95)), icon = Icons.Default.Tv)
+        else -> {
+            val palette = listOf(
+                listOf(Color(0xFF2563EB), Color(0xFF1E3A8A)),
+                listOf(Color(0xFF0D9488), Color(0xFF115E59)),
+                listOf(Color(0xFF7C3AED), Color(0xFF4C1D95)),
+                listOf(Color(0xFFEA580C), Color(0xFF9A3412)),
+                listOf(Color(0xFFDB2777), Color(0xFF831843)),
+                listOf(Color(0xFF0284C7), Color(0xFF0C4A6E)),
+            )
+            val colors = palette[(appName.hashCode().and(0x7FFFFFFF)) % palette.size]
+            val words = appName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val monogram = when {
+                words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase()
+                words.size == 1 && words[0].length >= 2 -> words[0].take(2).uppercase()
+                words.size == 1 -> words[0].uppercase()
+                else -> null
+            }
+            AppTileVisual(colors = colors, label = monogram, icon = if (monogram == null) Icons.Default.Apps else null)
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
