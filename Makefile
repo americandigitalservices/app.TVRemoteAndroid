@@ -85,7 +85,6 @@ publish: release-apk
 			--title "Dan's TV Remote for Android $$TAG" --generate-notes; \
 	fi
 
-## Clean Gradle and dist build outputs
+## Remove gitignored build artifacts and reset working tree to HEAD
 clean:
-	$(GRADLE) clean
-	rm -rf dist
+	git clean -fXd && git reset --hard HEAD
