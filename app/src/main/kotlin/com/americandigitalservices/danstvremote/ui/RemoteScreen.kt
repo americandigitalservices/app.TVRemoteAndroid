@@ -83,11 +83,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import coil.compose.AsyncImage
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +117,7 @@ import com.americandigitalservices.danstvremote.state.RemoteViewModel
 import com.americandigitalservices.danstvremote.storage.AppIconRepository
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentCyan
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentGreen
+import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentRed
 import com.americandigitalservices.danstvremote.ui.theme.RemoteBackground
 import com.americandigitalservices.danstvremote.ui.theme.RemoteBorder
 import com.americandigitalservices.danstvremote.ui.theme.RemoteSurface
@@ -203,23 +207,12 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
 
             Spacer(Modifier.weight(1f))
 
-            // Power button
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(RemoteSurfaceElevated)
-                    .border(1.dp, RemoteBorder, CircleShape)
-                    .clickable { fire("turn_off") },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PowerSettingsNew,
-                    contentDescription = "Power",
-                    tint = if (state.connectedDevice != null) RemoteTextPrimary else RemoteTextSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            // Double-width split Power On | Off pill with clear visual tap flash
+            PowerSplitPill(
+                isConnected = state.connectedDevice != null,
+                onWake = { fire("turn_on") },
+                onSleep = { fire("turn_off") },
+            )
 
             Spacer(Modifier.width(8.dp))
 
@@ -1524,6 +1517,120 @@ private fun SiriPillButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = RemoteTextPrimary, modifier = Modifier.size(21.dp))
+    }
+}
+
+@Composable
+private fun PowerSplitPill(
+    isConnected: Boolean,
+    onWake: () -> Unit,
+    onSleep: () -> Unit,
+) {
+    var flashedSide by remember { mutableStateOf<String?>(null) }
+    var flashTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(flashTick) {
+        if (flashedSide != null) {
+            delay(550)
+            flashedSide = null
+        }
+    }
+
+    val borderTint = when (flashedSide) {
+        "on" -> RemoteAccentGreen
+        "off" -> RemoteAccentRed
+        else -> RemoteBorder
+    }
+
+    Row(
+        modifier = Modifier
+            .width(92.dp)
+            .height(36.dp)
+            .clip(CircleShape)
+            .background(RemoteSurfaceElevated)
+            .border(if (flashedSide != null) 1.5.dp else 1.dp, borderTint, CircleShape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(if (flashedSide == "on") RemoteAccentGreen.copy(alpha = 0.50f) else Color.Transparent)
+                .clickable {
+                    flashedSide = "on"
+                    flashTick++
+                    onWake()
+                },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.PowerSettingsNew,
+                contentDescription = "Power On",
+                tint = when {
+                    flashedSide == "on" -> Color.White
+                    isConnected -> RemoteAccentGreen
+                    else -> RemoteTextSecondary
+                },
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = "On",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    flashedSide == "on" -> Color.White
+                    isConnected -> RemoteAccentGreen
+                    else -> RemoteTextSecondary
+                },
+                maxLines = 1,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(20.dp)
+                .background(RemoteBorder),
+        )
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(if (flashedSide == "off") RemoteAccentRed.copy(alpha = 0.50f) else Color.Transparent)
+                .clickable {
+                    flashedSide = "off"
+                    flashTick++
+                    onSleep()
+                },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.PowerSettingsNew,
+                contentDescription = "Power Off",
+                tint = when {
+                    flashedSide == "off" -> Color.White
+                    isConnected -> RemoteAccentRed
+                    else -> RemoteTextSecondary
+                },
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = "Off",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    flashedSide == "off" -> Color.White
+                    isConnected -> RemoteAccentRed
+                    else -> RemoteTextSecondary
+                },
+                maxLines = 1,
+            )
+        }
     }
 }
 
