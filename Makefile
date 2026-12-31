@@ -4,7 +4,9 @@ NAMESPACE_ID := com.americandigitalservices.danstvremote
 DEBUG_PACKAGE_ID := $(PACKAGE_ID).debug
 VERSION ?= 1.15.8
 JAVA_HOME ?= /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 export JAVA_HOME
+export ANDROID_HOME
 
 GRADLE := ./gradlew -PVERSION_NAME=$(VERSION)
 
