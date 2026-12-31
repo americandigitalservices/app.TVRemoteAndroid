@@ -890,6 +890,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             samsungClient = client
             finalizeConnection(device, "Connected to ${device.name}")
             updateAppsAndLoadIcons(SamsungTvClient.curatedApps)
+            viewModelScope.launch {
+                val liveApps = runCatching { client.fetchApps() }.getOrDefault(emptyList())
+                if (liveApps.isNotEmpty() && _uiState.value.connectedDevice?.id == device.id) {
+                    updateAppsAndLoadIcons(liveApps)
+                }
+            }
         } catch (e: Exception) {
             _uiState.update { it.copy(isConnecting = false, errorMessage = e.message ?: "Samsung connect failed") }
         }
@@ -2052,7 +2058,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 when (dev.platform) {
                     TVPlatform.APPLE_TV -> companionClient?.launchApp(app.id)
                     TVPlatform.ROKU -> rokuClient?.launchApp(app.id)
-                    TVPlatform.SAMSUNG -> samsungClient?.launchApp(app.id)
+                    TVPlatform.SAMSUNG -> {
+                        if (dev.servicePort != 55000 && dev.servicePort != 8000 && samsungClient?.isConnected != true) {
+                            reconnectSilently(dev)
+                        }
+                        samsungClient?.launchApp(app.id)
+                            ?: throw Exception("Samsung TV not connected")
+                    }
                     TVPlatform.LG -> lgClient?.launchApp(app.id)
                     TVPlatform.FIRE_TV -> fireTvClient?.launchApp(app.id)
                     TVPlatform.ANDROID_TV -> androidTvClient?.launchApp(app.id)

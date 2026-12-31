@@ -128,6 +128,21 @@ class ProtocolClientsTest {
         assertNotNull(wol)
         assertEquals(102, wol!!.size)
         assertNull(WakeOnLan.buildMagicPacket("invalid"))
+
+        // Samsung Tizen installed apps + app_type + alternate IDs + launch payload
+        val installedJson = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"event":"ed.installedApp.get","data":{"data":[{"appId":"111299001912","name":"YouTube","app_type":2},{"appId":"11101200001","name":"Netflix","app_type":4}]}}"""
+        ) as kotlinx.serialization.json.JsonObject
+        val parsedInstalled = SamsungTvClient.parseInstalledApps(installedJson)
+        assertEquals(listOf("Netflix", "YouTube"), parsedInstalled.apps.map { it.name })
+        assertEquals(2, parsedInstalled.appTypes["111299001912"])
+        assertEquals(4, parsedInstalled.appTypes["11101200001"])
+        assertEquals("DEEP_LINK", SamsungTvClient.actionTypeForApp(2))
+        assertEquals("NATIVE_LAUNCH", SamsungTvClient.actionTypeForApp(4))
+        assertTrue(SamsungTvClient.candidateAppIds("3201907018807").contains("11101200001"))
+        assertTrue(SamsungTvClient.candidateAppIds("111299001912").contains("9Ur5IzDKqV.TizenYouTube"))
+        val nativePayload = SamsungTvClient.makeLaunchPayload("11101200001", "NATIVE_LAUNCH")
+        assertTrue(nativePayload.contains("\"action_type\":\"NATIVE_LAUNCH\""))
     }
 
     @Test

@@ -4,16 +4,24 @@ import com.americandigitalservices.danstvremote.model.TVApp
 import com.americandigitalservices.danstvremote.protocol.common.OkHttpLanClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -21,6 +29,7 @@ import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 
 data class SamsungDeviceInfo(
     val id: String,
@@ -40,12 +49,45 @@ class SamsungTvClient(
     val port: Int = 8002,
 ) {
     private val wsClient = OkHttpLanClient.webSocketClient(connectTimeoutMs = 5_000)
+    private val httpClient = OkHttpLanClient.sessionClient(connectTimeoutMs = 2_500, readTimeoutMs = 3_000)
+    private val appTypeById = ConcurrentHashMap<String, Int>()
 
     @Volatile
     private var ws: WebSocket? = null
     @Volatile
+    private var pendingAppsDeferred: CompletableDeferred<List<TVApp>>? = null
+    @Volatile
     var isConnected: Boolean = false
         private set
+
+    private fun handleSocketMessage(text: String, connectedDeferred: CompletableDeferred<String>, fallbackToken: String?) {
+        val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+        when (obj["event"]?.jsonPrimitive?.contentOrNull) {
+            "ms.channel.connect" -> {
+                val newToken = obj["data"]?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
+                isConnected = true
+                if (!connectedDeferred.isCompleted) {
+                    connectedDeferred.complete(newToken ?: fallbackToken ?: "approved")
+                }
+            }
+            "ms.channel.unauthorized" -> {
+                if (!connectedDeferred.isCompleted) {
+                    connectedDeferred.completeExceptionally(Exception("Denied on Samsung TV — select Allow on the TV prompt."))
+                }
+            }
+            "ms.channel.timeOut" -> {
+                if (!connectedDeferred.isCompleted) {
+                    connectedDeferred.completeExceptionally(Exception("Timed out waiting for Allow on Samsung TV."))
+                }
+            }
+            "ed.installedApp.get" -> {
+                val parsed = parseInstalledApps(obj)
+                parsed.appTypes.forEach { (id, appType) -> appTypeById[id] = appType }
+                pendingAppsDeferred?.complete(parsed.apps)
+                pendingAppsDeferred = null
+            }
+        }
+    }
 
     suspend fun connect(token: String?, timeoutMs: Long = 25_000): String {
         disconnect()
@@ -57,29 +99,20 @@ class SamsungTvClient(
         val connectedDeferred = CompletableDeferred<String>()
         val listener = object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
-                when (obj["event"]?.jsonPrimitive?.contentOrNull) {
-                    "ms.channel.connect" -> {
-                        val newToken = obj["data"]?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
-                        isConnected = true
-                        connectedDeferred.complete(newToken ?: token ?: "approved")
-                    }
-                    "ms.channel.unauthorized" -> {
-                        connectedDeferred.completeExceptionally(Exception("Denied on Samsung TV — select Allow on the TV prompt."))
-                    }
-                    "ms.channel.timeOut" -> {
-                        connectedDeferred.completeExceptionally(Exception("Timed out waiting for Allow on Samsung TV."))
-                    }
-                }
+                handleSocketMessage(text, connectedDeferred, token)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isConnected = false
-                connectedDeferred.completeExceptionally(t)
+                pendingAppsDeferred?.complete(emptyList())
+                pendingAppsDeferred = null
+                if (!connectedDeferred.isCompleted) connectedDeferred.completeExceptionally(t)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 isConnected = false
+                pendingAppsDeferred?.complete(emptyList())
+                pendingAppsDeferred = null
             }
         }
 
@@ -106,27 +139,18 @@ class SamsungTvClient(
         val connectedDeferred = CompletableDeferred<String>()
         val listener = object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
-                when (obj["event"]?.jsonPrimitive?.contentOrNull) {
-                    "ms.channel.connect" -> {
-                        val newToken = obj["data"]?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
-                        isConnected = true
-                        connectedDeferred.complete(newToken ?: token ?: "approved")
-                    }
-                    "ms.channel.unauthorized" -> {
-                        connectedDeferred.completeExceptionally(Exception("Denied on Samsung TV — select Allow on the TV prompt."))
-                    }
-                    "ms.channel.timeOut" -> {
-                        connectedDeferred.completeExceptionally(Exception("Timed out waiting for Allow on Samsung TV."))
-                    }
-                }
+                handleSocketMessage(text, connectedDeferred, token)
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isConnected = false
-                connectedDeferred.completeExceptionally(t)
+                pendingAppsDeferred?.complete(emptyList())
+                pendingAppsDeferred = null
+                if (!connectedDeferred.isCompleted) connectedDeferred.completeExceptionally(t)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 isConnected = false
+                pendingAppsDeferred?.complete(emptyList())
+                pendingAppsDeferred = null
             }
         }
         ws = wsClient.newWebSocket(Request.Builder().url(url).build(), listener)
@@ -163,9 +187,175 @@ class SamsungTvClient(
         socket.send(payload)
     }
 
-    fun launchApp(appId: String) {
+    /**
+     * Fetches installed apps from the Samsung Tizen TV:
+     * 1. WebSocket `ed.installedApp.get` (returns exact TV app IDs + `app_type` on most Tizen TVs)
+     * 2. REST `GET :8001/api/v2/applications/<id>` probe across curated apps + known alternate IDs
+     *    (handles 2020+ models like TU690T where `ed.installedApp.get` may be restricted or empty)
+     * 3. Curated fallback list
+     */
+    suspend fun fetchApps(): List<TVApp> = withContext(Dispatchers.IO) {
+        val socket = ws
+        if (socket != null && isConnected) {
+            val deferred = CompletableDeferred<List<TVApp>>()
+            pendingAppsDeferred = deferred
+            val reqPayload = buildJsonObject {
+                put("method", "ms.channel.emit")
+                put(
+                    "params",
+                    buildJsonObject {
+                        put("event", "ed.installedApp.get")
+                        put("to", "host")
+                    },
+                )
+            }.toString()
+            if (socket.send(reqPayload)) {
+                val live = withTimeoutOrNull(2_500) { deferred.await() }.orEmpty()
+                if (live.isNotEmpty()) return@withContext live
+            }
+            pendingAppsDeferred = null
+        }
+
+        // Probe curated apps + alternate Tizen IDs via REST GET :8001/api/v2/applications/<id>
+        val verified = probeInstalledCuratedApps()
+        if (verified.isNotEmpty()) verified else curatedApps
+    }
+
+    private suspend fun probeInstalledCuratedApps(): List<TVApp> = coroutineScope {
+        curatedApps.map { app ->
+            async(Dispatchers.IO) {
+                for (candidateId in candidateAppIds(app.id)) {
+                    if (isAppInstalledViaRest(candidateId)) {
+                        return@async app.copy(id = candidateId)
+                    }
+                }
+                null
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private fun isAppInstalledViaRest(appId: String): Boolean {
+        for (url in listOf("http://$host:8001/api/v2/applications/$appId", "https://$host:8002/api/v2/applications/$appId")) {
+            val ok = runCatching {
+                val req = Request.Builder().url(url).get().build()
+                httpClient.newCall(req).execute().use { resp -> resp.code in 200..299 }
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun launchViaRest(appId: String): Boolean {
+        val emptyBody = ByteArray(0).toRequestBody(null)
+        for (url in listOf("http://$host:8001/api/v2/applications/$appId", "https://$host:8002/api/v2/applications/$appId")) {
+            val ok = runCatching {
+                val req = Request.Builder().url(url).post(emptyBody).build()
+                httpClient.newCall(req).execute().use { resp -> resp.code in 200..299 }
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    /**
+     * Launches an app reliably on 2016–2026 Samsung Tizen TVs (including TU690T/TU7000/AU8000):
+     * 1. REST `POST :8001/api/v2/applications/<id>` (and `:8002` HTTPS fallback) across primary + alternate IDs
+     * 2. WebSocket `ed.apps.launch` using the TV-reported `app_type` (`2` → `DEEP_LINK`, `4` → `NATIVE_LAUNCH`),
+     *    or trying both `DEEP_LINK` and `NATIVE_LAUNCH` when `app_type` is unknown.
+     */
+    suspend fun launchApp(appId: String) = withContext(Dispatchers.IO) {
+        val candidates = candidateAppIds(appId)
+
+        // Primary: SmartView REST POST (returns true 2xx on launch, ignores DEEP_LINK vs NATIVE_LAUNCH)
+        for (candidate in candidates) {
+            if (launchViaRest(candidate)) return@withContext
+        }
+
+        // Fallback: WebSocket ed.apps.launch
         val socket = ws ?: throw Exception("Samsung TV not connected")
-        val payload = buildJsonObject {
+        if (!isConnected) throw Exception("Samsung TV connection lost — reconnect and retry")
+
+        val knownType = appTypeById[appId]
+        if (knownType != null) {
+            val actionType = actionTypeForApp(knownType)
+            if (!socket.send(makeLaunchPayload(appId, actionType))) {
+                throw Exception("Failed to send launch command to Samsung TV")
+            }
+        } else {
+            // Unknown app_type (e.g. from curated list on a TV that blocked REST POST):
+            // send both DEEP_LINK and NATIVE_LAUNCH across primary ID so Tizen accepts the matching type.
+            var sentAny = false
+            for (actionType in listOf("DEEP_LINK", "NATIVE_LAUNCH")) {
+                if (socket.send(makeLaunchPayload(appId, actionType))) {
+                    sentAny = true
+                }
+                delay(120)
+            }
+            if (!sentAny) {
+                throw Exception("Failed to send launch command to Samsung TV")
+            }
+        }
+    }
+
+    fun disconnect() {
+        isConnected = false
+        pendingAppsDeferred?.complete(emptyList())
+        pendingAppsDeferred = null
+        runCatching { ws?.close(1000, "closed") }
+        ws = null
+    }
+
+    data class InstalledAppsParseResult(
+        val apps: List<TVApp>,
+        val appTypes: Map<String, Int>,
+    )
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+
+        val curatedApps = listOf(
+            TVApp("111299001912", "YouTube"),
+            TVApp("3201907018807", "Netflix"),
+            TVApp("3201910019365", "Prime Video"),
+            TVApp("3201901017640", "Disney+"),
+            TVApp("3201807016597", "Apple TV"),
+            TVApp("3201601007625", "Hulu"),
+            TVApp("3202301029760", "Max"),
+            TVApp("3201606009684", "Spotify"),
+            TVApp("3201908019041", "Peacock"),
+            TVApp("3201710014981", "Paramount+"),
+            TVApp("3201512006963", "Plex"),
+            TVApp("3201611010983", "YouTube TV"),
+        )
+
+        /** Known alternate Samsung Tizen app IDs across 2016–2026 models & regional firmwares (e.g. TU690T). */
+        private val alternateAppIdsMap: Map<String, List<String>> = mapOf(
+            "3201907018807" to listOf("11101200001", "org.tizen.netflix-app"),
+            "11101200001" to listOf("3201907018807", "org.tizen.netflix-app"),
+            "111299001912" to listOf("9Ur5IzDKqV.TizenYouTube"),
+            "9Ur5IzDKqV.TizenYouTube" to listOf("111299001912"),
+            "3201910019365" to listOf("3201512006785"),
+            "3201512006785" to listOf("3201910019365"),
+            "3202301029760" to listOf("3201601007230"),
+            "3201601007230" to listOf("3202301029760"),
+            "3201901017640" to listOf("MCmYXNxgcu.DisneyPlus"),
+            "3201807016597" to listOf("org.tizen.appletv"),
+        )
+
+        fun candidateAppIds(appId: String): List<String> = buildList {
+            add(appId)
+            alternateAppIdsMap[appId]?.forEach { alt ->
+                if (alt !in this) add(alt)
+            }
+        }
+
+        fun actionTypeForApp(appType: Int?): String = when (appType) {
+            2 -> "DEEP_LINK"
+            4 -> "NATIVE_LAUNCH"
+            else -> "DEEP_LINK"
+        }
+
+        fun makeLaunchPayload(appId: String, actionType: String = "DEEP_LINK"): String = buildJsonObject {
             put("method", "ms.channel.emit")
             put(
                 "params",
@@ -176,34 +366,32 @@ class SamsungTvClient(
                         "data",
                         buildJsonObject {
                             put("appId", appId)
-                            put("action_type", "DEEP_LINK")
+                            put("action_type", actionType)
                         },
                     )
                 },
             )
         }.toString()
-        socket.send(payload)
-    }
 
-    fun disconnect() {
-        isConnected = false
-        runCatching { ws?.close(1000, "closed") }
-        ws = null
-    }
-
-    companion object {
-        private val json = Json { ignoreUnknownKeys = true }
-
-        val curatedApps = listOf(
-            TVApp("3201907018807", "Netflix"),
-            TVApp("111299001912", "YouTube"),
-            TVApp("3201807016597", "Apple TV"),
-            TVApp("3201901017640", "Disney+"),
-            TVApp("3201910019365", "Prime Video"),
-            TVApp("3201601007625", "Hulu"),
-            TVApp("3201606009684", "Spotify"),
-            TVApp("3201512006963", "Plex"),
-        )
+        fun parseInstalledApps(root: JsonObject): InstalledAppsParseResult {
+            val list = root["data"]?.jsonObject?.get("data")?.jsonArray
+                ?: return InstalledAppsParseResult(emptyList(), emptyMap())
+            val apps = mutableListOf<TVApp>()
+            val types = mutableMapOf<String, Int>()
+            val seen = HashSet<String>()
+            for (el in list) {
+                val entry = runCatching { el.jsonObject }.getOrNull() ?: continue
+                val appId = entry["appId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val name = entry["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (appId.isEmpty() || name.isEmpty() || !seen.add(appId)) continue
+                entry["app_type"]?.jsonPrimitive?.intOrNull?.let { types[appId] = it }
+                apps.add(TVApp(id = appId, name = name))
+            }
+            return InstalledAppsParseResult(
+                apps = apps.sortedBy { it.name.lowercase() },
+                appTypes = types,
+            )
+        }
 
         fun makeKeyPayload(key: String, cmd: String = "Click"): String = buildJsonObject {
             put("method", "ms.remote.control")
@@ -226,7 +414,8 @@ class SamsungTvClient(
             "select" -> "KEY_ENTER"
             "menu" -> "KEY_RETURN"
             "home", "home_hold" -> "KEY_HOME"
-            "play_pause", "play" -> "KEY_PLAY"
+            "play_pause" -> "KEY_PLAY_PAUSE"
+            "play" -> "KEY_PLAY"
             "pause" -> "KEY_PAUSE"
             "skip_forward" -> "KEY_FF"
             "skip_backward", "rewind" -> "KEY_REWIND"
