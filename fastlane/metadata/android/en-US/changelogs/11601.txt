@@ -1,0 +1,4 @@
+What's new in v1.16.1:
+• Fixed app launching on Samsung Tizen TVs (including TU690T & 2020–2026 models) with SmartView REST launch, live installed app discovery, app_type matching, and alternate Tizen app IDs
+• New double-width split Power On | Off button with clear green/red tap flash feedback
+• Upgraded to AGP 9 & R8 optimized resource shrinking with clean Android 15/16 edge-to-edge insets
