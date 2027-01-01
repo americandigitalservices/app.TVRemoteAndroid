@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Smart TVs on local Wi-Fi expose unencrypted HTTP endpoints (Roku :8060, Sony :80,
+  Samsung :8001, LG :3000/NetCast :8080, Philips :1925, Panasonic :55000, Vestel :56789, DIAL :8009).
+  App-level LocalLanTrustManager additionally restricts self-signed TLS strictly to private RFC1918 LANs.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

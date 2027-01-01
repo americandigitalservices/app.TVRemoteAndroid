@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="19.18"
+        android:translateY="20.20"
+        android:scaleX="0.068"
+        android:scaleY="0.068">
+        <!-- Broadcast arcs -->
+        <path
+            android:pathData="M 412,150 A 150,150 0 0,1 612,150 M 446,192 A 104,104 0 0,1 578,192"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeWidth="22" />
+        <!-- Outer control wheel ring -->
+        <path
+            android:pathData="M 512,244 A 296,296 0 1,0 512,836 A 296,296 0 1,0 512,244 Z"
+            android:strokeColor="#FF000000"
+            android:strokeWidth="36" />
+        <!-- Center play triangle -->
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M 474,462 C 474,451 486,445 496,451 L 604,523 C 612,529 612,551 604,557 L 496,629 C 486,635 474,629 474,618 Z" />
+    </group>
+</vector>

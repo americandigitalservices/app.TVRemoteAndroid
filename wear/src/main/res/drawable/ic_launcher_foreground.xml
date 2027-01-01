@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Scaled safely into the 66dp Adaptive Icon center zone (0.068x of 1024px SVG) -->
+    <group
+        android:translateX="19.18"
+        android:translateY="20.20"
+        android:scaleX="0.068"
+        android:scaleY="0.068">
+
+        <!-- 1. Glowing Cyan Wireless Broadcast Arcs -->
+        <path
+            android:pathData="M 412,150 A 150,150 0 0,1 612,150"
+            android:strokeColor="#6645DCFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="26" />
+        <path
+            android:pathData="M 412,150 A 150,150 0 0,1 612,150"
+            android:strokeColor="#C6F8FF"
+            android:strokeLineCap="round"
+            android:strokeWidth="17" />
+        <path
+            android:pathData="M 446,192 A 104,104 0 0,1 578,192"
+            android:strokeColor="#6645DCFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="25" />
+        <path
+            android:pathData="M 446,192 A 104,104 0 0,1 578,192"
+            android:strokeColor="#C6F8FF"
+            android:strokeLineCap="round"
+            android:strokeWidth="16" />
+
+        <!-- 2. Brushed Titanium Circular D-Pad Ring -->
+        <path android:pathData="M 512,224 A 316,316 0 1,0 512,856 A 316,316 0 1,0 512,224 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="810"
+                    android:endY="830"
+                    android:startX="220"
+                    android:startY="250"
+                    android:type="linear">
+                    <item android:color="#FF9CA2AC" android:offset="0.0" />
+                    <item android:color="#FF5B606A" android:offset="0.25" />
+                    <item android:color="#FF3C4049" android:offset="0.50" />
+                    <item android:color="#FF6A707B" android:offset="0.75" />
+                    <item android:color="#FF343841" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Outer bevel highlight -->
+        <path
+            android:pathData="M 512,227 A 313,313 0 1,0 512,853 A 313,313 0 1,0 512,227 Z"
+            android:strokeWidth="7">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="780"
+                    android:endY="850"
+                    android:startX="250"
+                    android:startY="230"
+                    android:type="linear">
+                    <item android:color="#F0E4EAF2" android:offset="0.0" />
+                    <item android:color="#A67B828E" android:offset="0.48" />
+                    <item android:color="#F022262E" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 3. Engraved 4-Way Directional Chevrons -->
+        <path
+            android:pathData="M 486,308 L 512,282 L 538,308 M 486,772 L 512,798 L 538,772 M 280,514 L 254,540 L 280,566 M 744,514 L 770,540 L 744,566"
+            android:strokeColor="#FF181C24"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="13" />
+
+        <!-- 4. Electric Cyan-to-Violet Inner Rim Glow -->
+        <path
+            android:fillColor="#FF0B0E17"
+            android:pathData="M 512,364 A 176,176 0 1,0 512,716 A 176,176 0 1,0 512,364 Z" />
+        <path
+            android:pathData="M 512,367 A 173,173 0 1,0 512,713 A 173,173 0 1,0 512,367 Z"
+            android:strokeWidth="12">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="660"
+                    android:endY="690"
+                    android:startX="360"
+                    android:startY="380"
+                    android:type="linear">
+                    <item android:color="#FF6AF2FF" android:offset="0.0" />
+                    <item android:color="#FF58B6FF" android:offset="0.45" />
+                    <item android:color="#FFA86BFF" android:offset="0.80" />
+                    <item android:color="#FFD484FF" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 5. Glossy Dark-Glass Center Select Dome -->
+        <path android:pathData="M 512,380 A 160,160 0 1,0 512,700 A 160,160 0 1,0 512,380 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:centerX="495"
+                    android:centerY="480"
+                    android:gradientRadius="200"
+                    android:type="radial">
+                    <item android:color="#FF2A3142" android:offset="0.0" />
+                    <item android:color="#FF141824" android:offset="0.52" />
+                    <item android:color="#FF0A0D16" android:offset="0.90" />
+                    <item android:color="#FF1A182D" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 6. Luminous White Rounded Play Triangle -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M 480,474 C 480,465 490,460 498,465 L 594,529 C 601,534 601,546 594,551 L 498,615 C 490,620 480,615 480,606 Z" />
+    </group>
+</vector>

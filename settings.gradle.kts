@@ -23,3 +23,4 @@ dependencyResolutionManagement {
 rootProject.name = "DansTVRemote"
 include(":core")
 include(":app")
+include(":wear")

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wear_app_name">Dan\'s TV Remote</string>
+    <string name="wear_tile_label">TV Remote</string>
+    <string name="wear_complication_label">Dan\'s TV Remote</string>
+</resources>
