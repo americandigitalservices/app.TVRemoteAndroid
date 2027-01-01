@@ -16,7 +16,7 @@ fun semverToVersionCode(version: String): Int {
     return major * 10_000 + minor * 100 + patch
 }
 
-val appVersionName = providers.gradleProperty("VERSION_NAME").orElse("1.16.1").get()
+val appVersionName = providers.gradleProperty("VERSION_NAME").orElse("1.17.0").get()
 val baseVersionCode = providers.gradleProperty("VERSION_CODE")
     .map { it.toInt() }
     .orElse(semverToVersionCode(appVersionName))

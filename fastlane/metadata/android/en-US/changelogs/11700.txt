@@ -1,0 +1,4 @@
+What's new in v1.17.0:
+- Added standalone Wear OS companion app (Wear OS 3+) with circular side-by-side remote, rotary bezel/crown volume arc, Now Playing, split On | Off Power pill, Quick Apps, Wear OS Tile, and Watch Face Complication.
+- Added encrypted local Wi-Fi Phone-to-Watch sync (Settings → Wear OS Watch Sync) with zero cloud or Play Services.
+- Includes Samsung 2020+ Tizen (TU690T) app launching fix and AGP 9 / R8 performance upgrades.

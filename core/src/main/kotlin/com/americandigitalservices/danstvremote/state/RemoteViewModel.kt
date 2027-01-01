@@ -483,8 +483,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             @Suppress("DEPRECATION")
             app.packageManager.getPackageInfo(app.packageName, 0)
         }
-        info.versionName ?: "1.16.1"
-    }.getOrDefault("1.16.1")
+        info.versionName ?: "1.17.0"
+    }.getOrDefault("1.17.0")
 
     fun checkForUpdates() {
         viewModelScope.launch {
