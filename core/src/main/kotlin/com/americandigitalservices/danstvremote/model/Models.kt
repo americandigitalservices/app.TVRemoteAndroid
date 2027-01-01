@@ -307,7 +307,10 @@ data class NowPlayingInfo(
     val appId: String? = null,
     val artworkBase64: String? = null,
     val error: String? = null,
-)
+) {
+    val isPlaying: Boolean
+        get() = deviceState.equals("Playing", ignoreCase = true)
+}
 
 @Serializable
 data class CachedTVDevice(

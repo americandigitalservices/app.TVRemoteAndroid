@@ -4,9 +4,29 @@ import com.americandigitalservices.danstvremote.model.CachedTVDevice
 import com.americandigitalservices.danstvremote.model.DeviceGroupMetadata
 import com.americandigitalservices.danstvremote.model.StoredDeviceCredentials
 import com.americandigitalservices.danstvremote.model.TVDeviceGroup
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+
+/**
+ * Serializable snapshot of paired devices, credentials, custom names, app ordering,
+ * and linked audio mappings for local-LAN transfer between Dan's TV Remote devices
+ * (e.g. Android Phone/Tablet → Wear OS Watch) with zero cloud or Play Services dependency.
+ */
+@Serializable
+data class WatchSyncBundle(
+    val formatVersion: Int = 1,
+    val exportedAtEpochMs: Long = System.currentTimeMillis(),
+    val credentials: Map<String, StoredDeviceCredentials> = emptyMap(),
+    val cachedDevices: Map<String, CachedTVDevice> = emptyMap(),
+    val knownHosts: List<String> = emptyList(),
+    val customDeviceNames: Map<String, String> = emptyMap(),
+    val linkedAudioByTvId: Map<String, String> = emptyMap(),
+    val appOrder: Map<String, List<String>> = emptyMap(),
+    val groupMetadata: DeviceGroupMetadata = DeviceGroupMetadata(),
+    val lastConnectedDeviceId: String? = null,
+)
 
 /**
  * Local-only persistence for TV credentials, cached devices, IP-block group names,
@@ -199,6 +219,72 @@ class CredentialStore(private val configDir: File) {
             _linkedAudioByTvId[tvDeviceId] = audioDeviceId
         }
         writeJson(linkedAudioFile, _linkedAudioByTvId)
+    }
+
+    /** Export paired devices, credentials, custom names, and linked audio for local-LAN watch sync. */
+    fun exportSyncBundle(lastConnectedDeviceId: String? = null): WatchSyncBundle {
+        val visibleDevices = _cachedDevices.filterKeys { it !in _hiddenDeviceIds }
+        val visibleCreds = _credentials.filterKeys { it !in _hiddenDeviceIds }
+        val visibleHosts = visibleDevices.values.map { it.host }.distinct()
+        val visibleNames = _customDeviceNames.filterKeys { it !in _hiddenDeviceIds }
+        val visibleAudio = _linkedAudioByTvId.filterKeys { it !in _hiddenDeviceIds }
+        val visibleOrder = _appOrder.filterKeys { it !in _hiddenDeviceIds }
+        return WatchSyncBundle(
+            credentials = visibleCreds,
+            cachedDevices = visibleDevices,
+            knownHosts = visibleHosts,
+            customDeviceNames = visibleNames,
+            linkedAudioByTvId = visibleAudio,
+            appOrder = visibleOrder,
+            groupMetadata = _groupMetadata,
+            lastConnectedDeviceId = lastConnectedDeviceId?.takeIf { it !in _hiddenDeviceIds },
+        )
+    }
+
+    /** Merge an imported local-LAN watch sync bundle into local storage. Returns number of synced devices. */
+    fun importSyncBundle(bundle: WatchSyncBundle): Int {
+        var importedCount = 0
+        bundle.credentials.forEach { (id, creds) ->
+            _credentials[id] = creds
+            _hiddenDeviceIds.remove(id)
+        }
+        bundle.cachedDevices.forEach { (id, device) ->
+            _cachedDevices[id] = device
+            _hiddenDeviceIds.remove(id)
+            if (device.host !in _knownHosts) {
+                _knownHosts.add(device.host)
+            }
+            importedCount++
+        }
+        bundle.knownHosts.forEach { host ->
+            if (host.isNotBlank() && host !in _knownHosts) {
+                _knownHosts.add(host)
+            }
+        }
+        bundle.customDeviceNames.forEach { (id, name) ->
+            if (name.isNotBlank()) _customDeviceNames[id] = name
+        }
+        bundle.linkedAudioByTvId.forEach { (tvId, audioId) ->
+            if (audioId.isNotBlank()) _linkedAudioByTvId[tvId] = audioId
+        }
+        bundle.appOrder.forEach { (id, order) ->
+            if (order.isNotEmpty()) _appOrder[id] = order
+        }
+        if (bundle.groupMetadata.customNames.isNotEmpty() || bundle.groupMetadata.detectedNetworkNames.isNotEmpty()) {
+            _groupMetadata = DeviceGroupMetadata(
+                customNames = _groupMetadata.customNames + bundle.groupMetadata.customNames,
+                detectedNetworkNames = _groupMetadata.detectedNetworkNames + bundle.groupMetadata.detectedNetworkNames,
+            )
+        }
+        writeJson(credsFile, _credentials)
+        writeJson(devicesFile, _cachedDevices)
+        writeJson(hostsFile, _knownHosts)
+        writeJson(deviceNamesFile, _customDeviceNames)
+        writeJson(linkedAudioFile, _linkedAudioByTvId)
+        writeJson(appOrderFile, _appOrder)
+        writeJson(deviceGroupsFile, _groupMetadata)
+        writeJson(hiddenDevicesFile, _hiddenDeviceIds.sorted())
+        return importedCount
     }
 
     private inline fun <reified T> readJson(file: File): T? {

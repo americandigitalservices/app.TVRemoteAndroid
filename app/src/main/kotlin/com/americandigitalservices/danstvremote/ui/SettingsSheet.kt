@@ -2,6 +2,7 @@ package com.americandigitalservices.danstvremote.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,9 +43,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +65,8 @@ import com.americandigitalservices.danstvremote.R
 import com.americandigitalservices.danstvremote.state.RemoteUiState
 import com.americandigitalservices.danstvremote.state.TouchSensitivity
 import com.americandigitalservices.danstvremote.storage.UpdateCheckState
+import com.americandigitalservices.danstvremote.storage.WatchSyncBundle
+import com.americandigitalservices.danstvremote.sync.LocalWatchSyncServer
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentCyan
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentGreen
 import com.americandigitalservices.danstvremote.ui.theme.RemoteAccentRed
@@ -101,6 +107,7 @@ fun SettingsPanelSheetContent(
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
     onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
     onSelectLinkedAudio: (String?, String) -> Unit,
+    onExportWatchSyncBundle: () -> WatchSyncBundle,
     onCheckForUpdates: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -183,6 +190,7 @@ fun SettingsPanelSheetContent(
                     onToggleHardwareVolumeKeys = onToggleHardwareVolumeKeys,
                     onSelectTouchSensitivity = onSelectTouchSensitivity,
                     onSelectLinkedAudio = onSelectLinkedAudio,
+                    onExportWatchSyncBundle = onExportWatchSyncBundle,
                     onCheckForUpdates = onCheckForUpdates,
                 )
                 SettingsTab.ABOUT -> AboutTabBody()
@@ -200,9 +208,23 @@ private fun SettingsTabBody(
     onToggleHardwareVolumeKeys: (Boolean) -> Unit,
     onSelectTouchSensitivity: (TouchSensitivity) -> Unit,
     onSelectLinkedAudio: (String?, String) -> Unit,
+    onExportWatchSyncBundle: () -> WatchSyncBundle,
     onCheckForUpdates: () -> Unit,
 ) {
     val context = LocalContext.current
+    val syncScope = rememberCoroutineScope()
+    var activeSyncServer by remember { mutableStateOf<LocalWatchSyncServer?>(null) }
+    var activeSyncPin by remember { mutableStateOf<String?>(null) }
+    var activeSyncTvCount by remember { mutableStateOf(0) }
+    var syncCompleted by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeSyncServer?.stop()
+            activeSyncServer = null
+        }
+    }
+
     fun openUrl(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
@@ -262,6 +284,7 @@ private fun SettingsTabBody(
     }
 
     SettingsCard(title = "Connected TV & Devices", icon = Icons.Default.Tv) {
+        val connectedDev = state.connectedDevice
         if (state.isDemoMode) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -279,8 +302,8 @@ private fun SettingsTabBody(
                     Text("Exit Demo")
                 }
             }
-        } else if (state.connectedDevice != null) {
-            val dev = state.connectedDevice
+        } else if (connectedDev != null) {
+            val dev = connectedDev
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -377,6 +400,92 @@ private fun SettingsTabBody(
             if (state.hiddenDeviceCount > 0) {
                 OutlinedButton(onClick = onUnhideAll) {
                     Text("Show Hidden")
+                }
+            }
+        }
+    }
+
+    SettingsCard(title = "Wear OS Watch Sync (Local Wi-Fi)", icon = Icons.Default.Watch) {
+        val pin = activeSyncPin
+        if (pin == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Transfer Paired TVs to Watch", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                    Text(
+                        "Encrypted AES-256 LAN transfer — no cloud or Play Services required",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val bundle = onExportWatchSyncBundle()
+                        activeSyncTvCount = bundle.cachedDevices.size
+                        syncCompleted = false
+                        val hostName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android Device" }
+                        val server = LocalWatchSyncServer(
+                            bundle = bundle,
+                            deviceName = hostName,
+                            onSynced = { syncCompleted = true },
+                        )
+                        server.start(syncScope)
+                        activeSyncServer = server
+                        activeSyncPin = server.activePin
+                    },
+                ) {
+                    Text("Share")
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (syncCompleted) "Watch Synced!" else "Enter PIN on Wear OS Watch",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = if (syncCompleted) RemoteAccentGreen else Color.White,
+                        )
+                        Text(
+                            text = "Open Dan's TV Remote on your watch → Devices → Sync from Phone ($activeSyncTvCount saved TVs)",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            activeSyncServer?.stop()
+                            activeSyncServer = null
+                            activeSyncPin = null
+                            syncCompleted = false
+                        },
+                    ) {
+                        Text("Stop")
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(RemoteAccentCyan.copy(alpha = 0.14f))
+                        .border(1.dp, RemoteAccentCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = pin.chunked(3).joinToString("  "),
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 3.sp,
+                        color = RemoteAccentCyan,
+                    )
                 }
             }
         }

@@ -644,6 +644,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                 onToggleHardwareVolumeKeys = viewModel::setHardwareVolumeKeysEnabled,
                 onSelectTouchSensitivity = viewModel::setTouchSensitivity,
                 onSelectLinkedAudio = viewModel::setLinkedAudioDevice,
+                onExportWatchSyncBundle = viewModel::exportWatchSyncBundle,
                 onCheckForUpdates = viewModel::checkForUpdates,
                 onDismiss = { activeSettingsTab = null },
             )
@@ -675,9 +676,10 @@ private fun RemoteTabBody(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        val connectedDev = state.connectedDevice
         val needsAirPlayPair = !state.isDemoMode &&
-            state.connectedDevice?.platform == TVPlatform.APPLE_TV &&
-            state.connectedDevice.airplayPaired != true
+            connectedDev?.platform == TVPlatform.APPLE_TV &&
+            !connectedDev.airplayPaired
         NowPlayingCard(
             nowPlaying = state.nowPlaying,
             appIconPaths = state.appIconPaths,

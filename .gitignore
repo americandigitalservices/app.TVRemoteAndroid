@@ -1,7 +1,10 @@
 # Build & Gradle
 .gradle/
+.kotlin/
 build/
 app/build/
+core/build/
+wear/build/
 captures/
 *.hprof
 

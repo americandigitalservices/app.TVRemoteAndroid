@@ -1,9 +1,10 @@
 package com.americandigitalservices.danstvremote.state
 
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.americandigitalservices.danstvremote.BuildConfig
 import com.americandigitalservices.danstvremote.discovery.DeviceDiscovery
 import com.americandigitalservices.danstvremote.discovery.DiscoveredEndpoint
 import com.americandigitalservices.danstvremote.model.CachedTVDevice
@@ -39,6 +40,7 @@ import com.americandigitalservices.danstvremote.storage.AppIconRepository
 import com.americandigitalservices.danstvremote.storage.AppUpdateChecker
 import com.americandigitalservices.danstvremote.storage.CredentialStore
 import com.americandigitalservices.danstvremote.storage.UpdateCheckState
+import com.americandigitalservices.danstvremote.storage.WatchSyncBundle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -473,12 +475,57 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(touchSensitivity = sensitivity) }
     }
 
+    private fun currentAppVersionName(): String = runCatching {
+        val app = getApplication<Application>()
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            app.packageManager.getPackageInfo(app.packageName, 0)
+        }
+        info.versionName ?: "1.16.1"
+    }.getOrDefault("1.16.1")
+
     fun checkForUpdates() {
         viewModelScope.launch {
             _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
-            val result = AppUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            val result = AppUpdateChecker.checkLatestRelease(currentAppVersionName())
             _uiState.update { it.copy(updateCheckState = result) }
         }
+    }
+
+    fun clearMessages() {
+        _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
+    }
+
+    fun exportWatchSyncBundle(): WatchSyncBundle {
+        val lastId = _uiState.value.connectedDevice?.id?.takeIf { it != DEMO_DEVICE_ID }
+            ?: prefs.getString(KEY_LAST_DEVICE_ID, null)
+        return store.exportSyncBundle(lastConnectedDeviceId = lastId)
+    }
+
+    fun importWatchSyncBundle(bundle: WatchSyncBundle): Int {
+        val imported = store.importSyncBundle(bundle)
+        bundle.lastConnectedDeviceId?.let { lastId ->
+            prefs.edit().putString(KEY_LAST_DEVICE_ID, lastId).apply()
+        }
+        _uiState.update {
+            it.copy(
+                linkedAudioByTvId = store.linkedAudioByTvId,
+                hiddenDeviceCount = store.hiddenDeviceIds.size,
+                statusMessage = if (imported == 1) "Synced 1 TV from phone" else "Synced $imported TVs from phone",
+            )
+        }
+        viewModelScope.launch {
+            scanDevicesSuspend()
+            val targetId = bundle.lastConnectedDeviceId
+            val target = _uiState.value.devices.firstOrNull { it.id == targetId && it.paired }
+                ?: _uiState.value.devices.firstOrNull { it.paired }
+            if (target != null) {
+                connect(target)
+            }
+        }
+        return imported
     }
 
     /** Called on Activity.onResume() to transparently restore dropped sockets after tablet sleep. */
