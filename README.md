@@ -1,8 +1,18 @@
-# Dan's TV Remote for Android
+# Dan's TV Remote for Android & Wear OS
 
-A fast, native **Kotlin + Jetpack Compose** universal Wi-Fi smart TV remote for Android phones and tablets — companion repository to [Dan's TV Remote for macOS, iPhone & iPad](https://github.com/americandigitalservices/app.TVRemote).
+**[Website: danstvremote.app](https://danstvremote.app)** · **[Get it on Google Play](https://play.google.com/store/apps/details?id=com.americandigitalservices.DansTVRemote)** · **[Apple Repo (macOS, iOS, iPadOS & watchOS)](https://github.com/americandigitalservices/app.TVRemote)**
 
-Control virtually every smart TV and streaming box on your home Wi-Fi with **zero ads, zero accounts, zero cloud relay, zero telemetry, and zero Google Play Services dependencies**.
+A fast, native **Kotlin + Jetpack Compose** universal Wi-Fi smart TV remote for Android phones, tablets, and standalone **Wear OS 3+** watches.
+
+Control 13 smart TV platforms and 6 audio/AVR ecosystems directly over your local Wi-Fi with **zero ads, zero accounts, zero cloud relay, zero telemetry, and zero Google Play Services dependencies**.
+
+---
+
+## Why I Built This
+
+I'm [Dan Horning](https://danhorning.com), owner of [American Digital Services](https://americandigitalservices.com), and I've worked in technology, church media, and live sound production for many years. Every sanctuary, lobby, green room, and office I step into runs a different mix of TVs, streaming boxes, and audio receivers—and controlling Apple TVs from Android was practically nonexistent.
+
+I originally tried **ItsyTV** (a great tool), but network quirks kept it from working across all of my Apple TVs. What began as wanting to build on that idea grew into **Dan's TV Remote**: one fast, private, local Wi-Fi remote across Android, Wear OS, macOS, iPhone, iPad, and Apple Watch—built to make tech directors' and media teams' lives easier, and everyone else's at home too.
 
 ---
 

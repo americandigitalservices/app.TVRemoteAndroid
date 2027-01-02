@@ -27,7 +27,9 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
@@ -81,6 +83,9 @@ enum class SettingsTab(val label: String) {
 object AppInfoMetadata {
     const val APP_NAME = "Dan's TV Remote"
     const val ORGANIZATION = "American Digital Services"
+    const val WEBSITE_URL = "https://danstvremote.app"
+    const val AUTHOR_URL = "https://danhorning.com"
+    const val ORGANIZATION_URL = "https://americandigitalservices.com"
     const val GITHUB_URL = "https://github.com/americandigitalservices/app.TVRemoteAndroid"
     const val APPLE_REPO_URL = "https://github.com/americandigitalservices/app.TVRemote"
     const val RELEASES_URL = "https://github.com/americandigitalservices/app.TVRemoteAndroid/releases"
@@ -583,7 +588,7 @@ private fun AboutTabBody() {
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         )
         Text(
-            text = "A fast, native Kotlin & Jetpack Compose universal Wi-Fi TV remote. 100% local & private — no accounts, no cloud relay, no analytics, and no ads.",
+            text = "A fast, native Kotlin & Jetpack Compose universal Wi-Fi TV remote — built by a church media & AV tech director for multi-brand venues and homes. 100% local & private, zero ads.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -599,6 +604,13 @@ private fun AboutTabBody() {
     }
 
     SettingsCard(title = "Links & Source", icon = Icons.Default.Code) {
+        AboutLinkRow(
+            title = "Website",
+            subtitle = "danstvremote.app",
+            icon = Icons.Default.Language,
+            onClick = { openUrl(AppInfoMetadata.WEBSITE_URL) },
+        )
+        HorizontalDivider(color = RemoteBorder)
         AboutLinkRow(
             title = "GitHub Repository (Android)",
             subtitle = "americandigitalservices/app.TVRemoteAndroid",
@@ -626,11 +638,18 @@ private fun AboutTabBody() {
             icon = Icons.Default.PrivacyTip,
             onClick = { openUrl(AppInfoMetadata.PRIVACY_URL) },
         )
+        HorizontalDivider(color = RemoteBorder)
+        AboutLinkRow(
+            title = "Built by Dan Horning",
+            subtitle = "danhorning.com • americandigitalservices.com",
+            icon = Icons.Default.Person,
+            onClick = { openUrl(AppInfoMetadata.AUTHOR_URL) },
+        )
     }
 
     Spacer(Modifier.height(4.dp))
     Text(
-        text = "Built by ${AppInfoMetadata.ORGANIZATION}",
+        text = "Built by Dan Horning • ${AppInfoMetadata.ORGANIZATION}",
         fontSize = 11.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
         textAlign = TextAlign.Center,
